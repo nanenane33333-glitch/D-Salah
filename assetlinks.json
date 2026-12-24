@@ -1,1 +1,1 @@
-[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"app.vercel.dsalah.twa","sha256_cert_fingerprints":["CA:3C:6E:21:58:87:23:E7:59:8C:11:38:42:BB:32:3A:C2:DF:E0:05:36:86:4A:8C:66:07:69:99:93:18:17:B8"]}}]
+[{"relation":["delegate_permission/common.handle_all_urls"],"target":{"namespace":"android_app","package_name":"app.vercel.dsalah.twa","sha256_cert_fingerprints":["CA:3C:6E:21:58:07:29:E7:59:8C:11:38:42:BB:32:9A:C2:DF:E0:05:36:86:4A:8C:66:07:69:99:93:18:17:B8"]}}]
