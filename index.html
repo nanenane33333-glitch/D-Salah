@@ -3,21 +3,34 @@ window.addEventListener('load', function() {
   setTimeout(function() {
     const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
 
-    // 1. تحميل جدول الأسعار تلقائياً في الخلفية فور الدخول حتى يعمل الحساب الدقيق دون الحاجة لفتح تبويب جدول الأسعار
-    let autoLoadedRates = false;
-    setInterval(function() {
-      if (autoLoadedRates) return;
-      const calcTab = document.getElementById('calcTab');
-      if (calcTab && !calcTab.classList.contains('hid')) {
-        const ratesTabBtn = Array.from(document.querySelectorAll('button,div')).find(el => el.children.length <= 2 && el.innerText && el.innerText.includes('\u062C\u062F\u0648\u0644') && el.innerText.includes('\u0627\u0644\u0623\u0633\u0639\u0627\u0631'));
-        const calcTabBtn = Array.from(document.querySelectorAll('button,div')).find(el => el.children.length <= 2 && el.innerText && el.innerText.trim() === '\u0627\u0644\u062D\u0627\u0633\u0628\u0629');
-        if (ratesTabBtn && calcTabBtn) {
-          autoLoadedRates = true;
-          ratesTabBtn.click();
-          setTimeout(function() { calcTabBtn.click(); }, 60);
+    // 1. جلب قيم جدول الأسعار مباشرةً من قاعدة البيانات في الخلفية فور الدخول وحفظها في الذاكرة
+    async function preloadRatesCache() {
+      try {
+        if (typeof db === 'undefined') return;
+        const tablesToTry = ['exchange_rates', 'currency_rates', 'rates'];
+        let cache = {};
+        try { cache = JSON.parse(localStorage.getItem('dsalah_rates_base_map') || '{}'); } catch (e) {}
+
+        for (let i = 0; i < tablesToTry.length; i++) {
+          const res = await db.from(tablesToTry[i]).select('*');
+          if (res && res.data && res.data.length > 0) {
+            res.data.forEach(function(r) {
+              const lbl = toEn(String(r.currency_label || r.currency || r.name || '')).toUpperCase();
+              const sym = lbl.replace(/[0-9.,\s\-_]/g, '').trim();
+              const m = lbl.match(/[\d,.]+/);
+              const v = m ? (parseFloat(m[0].replace(/,/g, '')) || 0) : (parseFloat(r.base_amount || r.amount || '0') || 0);
+              if (sym && sym.length <= 6 && v > 0) cache[sym] = v;
+            });
+            if (Object.keys(cache).length > 0) {
+              localStorage.setItem('dsalah_rates_base_map', JSON.stringify(cache));
+              break;
+            }
+          }
         }
-      }
-    }, 500);
+      } catch (e) {}
+    }
+    preloadRatesCache();
+    setTimeout(preloadRatesCache, 2500);
 
     function readOwnerFees() {
       const f1El = document.getElementById('ownInvFee');
@@ -40,8 +53,8 @@ window.addEventListener('load', function() {
         if (v3 > 0) localStorage.setItem('dsalah_fee_3', String(v3));
       }
       return {
-        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '130000') || 130000,
-        p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000,
+        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '90000') || 90000,
+        p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '70000') || 70000,
         p3: parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000,
         inp2: inp2,
         inp3: inp3
@@ -147,7 +160,6 @@ window.addEventListener('load', function() {
       if (cnt === 2) totalFee = f.p1 + f.p2;
       else if (cnt >= 3) totalFee = f.p1 + f.p2 + (f.p3 * (cnt - 2));
 
-      // الجبر لأعلى لأقرب 1000 (Math.ceil) ليصبح 1,442,378 -> 1,443,000 SDG
       const exchSdg = Math.round(usdVal * rate);
       const finalTot = exchSdg > 0 ? Math.ceil((exchSdg + totalFee) / 1000) * 1000 : 0;
 
