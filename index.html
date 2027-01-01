@@ -70,45 +70,45 @@ window.addEventListener('load', function() {
       const rate = parseFloat(toEn(rateEl ? rateEl.value : '0').replace(/,/g, '')) || 0;
       const usdVal = parseFloat(toEn(usdEl ? usdEl.innerText : '0').replace(/[^\d.]/g, '')) || 0;
 
-      // قراءة القيمة الأساسية للعملة من جدول الأسعار بدقة (بإزالة الفواصل والرموز)
+      // استخراج القيمة الأساسية للعملة من جدول الأسعار (أو القائمة المنسدلة نفسها)
       let baseAmt = 0;
-      let baseUsd = 0;
-      document.querySelectorAll('table tr').forEach(function(tr) {
-        const cells = Array.from(tr.cells || []);
-        if (cells.length >= 2) {
-          const raw = toEn(cells[0].innerText || '').trim().toUpperCase();
-          const sym = raw.replace(/[\d,\.\s]+/g, '').trim();
-          const numM = raw.match(/[\d,.]+/);
-          if (sym === curr && numM) {
-            const v = parseFloat(numM[0].replace(/,/g, '')) || 0;
-            const uInp = cells[1].querySelector('input');
-            const uV = uInp ? parseFloat(toEn(uInp.value).replace(/[^\d.]/g, '')) : parseFloat(toEn(cells[1].innerText).replace(/[^\d.]/g, ''));
-            if (v > 0 && (baseAmt === 0 || v < baseAmt)) {
-              baseAmt = v;
-              baseUsd = uV || 0;
-            }
-          }
-        }
-      });
+      const selOpt = currEl.options && currEl.selectedIndex >= 0 ? currEl.options[currEl.selectedIndex] : null;
+      if (selOpt) {
+        const optTxt = toEn(selOpt.text || '').toUpperCase();
+        const optNum = optTxt.match(/[\d,.]+/);
+        if (optNum) baseAmt = parseFloat(optNum[0].replace(/,/g, '')) || 0;
+      }
 
-      // حساب عدد الفواتير: أي زيادة عن قيمة الفاتورة الأساسية ولو بـ 1 = فاتورتان
+      if (baseAmt === 0) {
+        document.querySelectorAll('table tr').forEach(function(tr) {
+          Array.from(tr.cells || []).forEach(function(td) {
+            const raw = toEn(td.innerText || '').trim().toUpperCase();
+            const sym = raw.replace(/[\d,\.\s]+/g, '').trim();
+            const numM = raw.match(/[\d,.]+/);
+            if (sym === curr && numM) {
+              const v = parseFloat(numM[0].replace(/,/g, '')) || 0;
+              if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
+            }
+          });
+        });
+      }
+
+      // المعادلة الدقيقة: 140,000 = 1 | 141,000..280,000 = 2 | 281,000..420,000 = 3 وهكذا
       let cnt = 1;
       if (amt > 0) {
         if (baseAmt > 0) {
-          if (amt > (baseAmt * 2)) cnt = 3;
-          else if (amt > baseAmt) cnt = 2;
-        } else if (baseUsd > 0 && usdVal > 0) {
-          if (usdVal > (baseUsd * 2) + 0.05) cnt = 3;
-          else if (usdVal > baseUsd + 0.05) cnt = 2;
+          cnt = Math.max(1, Math.ceil(amt / baseAmt));
+        } else if (curr === '$' || curr === 'USD') {
+          cnt = Math.max(1, Math.ceil(amt / 110));
         } else if (usdVal > 0) {
-          if (usdVal > 220) cnt = 3;
-          else if (usdVal > 110) cnt = 2;
+          cnt = Math.max(1, Math.ceil(usdVal / 110));
         }
       }
 
+      // حساب الزيادة من قيم لوحة مالك النظام (الأولى + الثانية + الثالثة وما فوق)
       let totalFee = fees.p1;
       if (cnt === 2) totalFee = fees.p1 + fees.p2;
-      else if (cnt >= 3) totalFee = fees.p1 + fees.p2 + fees.p3;
+      else if (cnt >= 3) totalFee = fees.p1 + fees.p2 + (fees.p3 * (cnt - 2));
 
       const exchSdg = Math.round(usdVal * rate);
       const finalTot = exchSdg > 0 ? Math.round((exchSdg + totalFee) / 1000) * 1000 : 0;
@@ -124,10 +124,10 @@ window.addEventListener('load', function() {
     }
 
     document.addEventListener('input', function(e) {
-      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 30);
+      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 25);
     }, true);
     document.addEventListener('change', function(e) {
-      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 30);
+      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 25);
     }, true);
     document.addEventListener('click', function(e) {
       const btn = e.target.closest('button');
