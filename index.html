@@ -297,120 +297,7 @@ window.addEventListener('load', function() {
   setTimeout(function() {
     const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
 
-    function getFees() {
-      const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || document.getElementById('ownInvFee')?.value || '80000') || 80000;
-      const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
-      return { p1: p1, p2: p2, dual: p1 + p2 };
-    }
-
-    async function fixProfitReportDuals() {
-      const profOut = document.getElementById('profOut');
-      if (!profOut || !profOut.innerHTML.trim() || profOut.dataset.p2Fixed === '1') return;
-
-      const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
-      const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
-      const dRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629'));
-      const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
-      const verRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062A\u0648\u062B\u064A\u0642\u0627\u062A'));
-      const srvRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062E\u062F\u0645\u0627\u062A'));
-      const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
-      if (!sRow || !dRow || !subRow || !totRow) return;
-
-      profOut.dataset.p2Fixed = '1';
-
-      try {
-        const p = document.getElementById('pPeriod')?.value || 'day';
-        const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
-        let sDt = dt, eDt = dt;
-        if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
-        else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
-        else if (p === 'custom') { eDt = document.getElementById('pDateTo')?.value || dt; }
-
-        const br = document.getElementById('pBr')?.value || 'all';
-        const uid = document.getElementById('pUsr')?.value || 'all';
-
-        let dualCount = 0;
-        if (typeof db !== 'undefined') {
-          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
-          if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
-          else if (br !== 'all') q = q.eq('branch_name', br);
-          if (uid !== 'all') q = q.eq('user_id', uid);
-
-          const res = await q;
-          const list = (res && res.data) ? res.data : [];
-          list.forEach(function(r) {
-            if (r.record_type === 'prof_dual_archive') {
-              dualCount += (Number(r.amount) || 0);
-            } else if (r.record_type === 'invoice') {
-              const amt = parseFloat(r.amount) || 0;
-              const curr = String(r.currency || '').trim().toUpperCase();
-              const invCnt = Number(r.invoice_count) || 1;
-              let usd = (curr === '$' || curr === 'USD') ? amt : 0;
-              if (usd === 0 && curr) {
-                document.querySelectorAll('table tr').forEach(function(tr) {
-                  const cells = Array.from(tr.cells || []);
-                  const txt = toEn(tr.textContent || '').toUpperCase();
-                  if (txt.includes(curr)) {
-                    const c0 = cells[0] ? toEn(cells[0].querySelector('input')?.value || cells[0].textContent) : '';
-                    const c1 = cells[1] ? toEn(cells[1].querySelector('input')?.value || cells[1].textContent) : '';
-                    const m0 = c0.match(/[\d,.]+/);
-                    const m1 = c1.match(/[\d,.]+/);
-                    const baseA = m0 ? parseFloat(m0[0].replace(/,/g, '')) : 0;
-                    const baseU = m1 ? parseFloat(m1[0].replace(/,/g, '')) : 0;
-                    if (baseA > 0 && baseU > 0) usd = (amt / baseA) * baseU;
-                  }
-                });
-                if (usd === 0 && (curr === 'EUR' || curr === '\u20AC' || curr === 'GBP' || curr === '\u00A3' || curr === 'CHF')) usd = amt * 1.05;
-              }
-              if (invCnt >= 2 || (usd >= 111 && curr !== 'NOK')) dualCount += 1;
-            }
-          });
-        }
-
-        const subMatch = toEn(subRow.children[0].textContent).match(/\d+/);
-        const totalInvs = subMatch ? parseInt(subMatch[0], 10) : 0;
-        if (dualCount > totalInvs) dualCount = totalInvs;
-        const singleCount = Math.max(0, totalInvs - dualCount);
-
-        const fees = getFees();
-        const singleSdg = singleCount * fees.p1;
-        const dualSdg = dualCount * fees.dual;
-        const invTotalSdg = singleSdg + dualSdg;
-
-        sRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0641\u0631\u062F\u0629 (' + singleCount + '\u00D7' + fees.p1.toLocaleString('en-US') + '):';
-        sRow.children[1].textContent = singleSdg.toLocaleString('en-US') + ' SDG';
-
-        dRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629 (' + dualCount + '\u00D7' + fees.dual.toLocaleString('en-US') + '):';
-        dRow.children[1].textContent = dualSdg.toLocaleString('en-US') + ' SDG';
-
-        subRow.children[1].textContent = invTotalSdg.toLocaleString('en-US') + ' SDG';
-
-        const getRowNum = (r) => r ? (parseFloat(toEn(r.children[1].textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
-        const grandTotal = invTotalSdg + getRowNum(verRow) + getRowNum(srvRow);
-        totRow.children[1].textContent = grandTotal.toLocaleString('en-US') + ' SDG';
-      } catch (e) {}
-    }
-
-    document.addEventListener('click', function(e) {
-      const btn = e.target.closest('button');
-      if (btn && btn.innerText && btn.innerText.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) {
-        const profOut = document.getElementById('profOut');
-        if (profOut) profOut.dataset.p2Fixed = '0';
-        setTimeout(fixProfitReportDuals, 650);
-      }
-    }, true);
-
-    setInterval(fixProfitReportDuals, 500);
-  }, 1200);
-});
-</script>
-<script>
-window.addEventListener('load', function() {
-  setTimeout(function() {
-    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
-
-    // دالة موحدة لفحص هل الفاتورة مزدوجة (P2) بناءً على تجاوز قيمة العملة في الجدول مباشرةً (مثل 141000 ARS > 140000 ARS)
-    window.isDualInvoiceByCurrency = function(currRaw, amtRaw, invCntRaw) {
+    function checkIsDual(currRaw, amtRaw, invCntRaw) {
       if ((Number(invCntRaw) || 1) >= 2) return true;
       const curr = String(currRaw || '').trim().toUpperCase();
       const amt = parseFloat(toEn(String(amtRaw || '0')).replace(/,/g, '')) || 0;
@@ -418,8 +305,6 @@ window.addEventListener('load', function() {
 
       let cache = {};
       try { cache = JSON.parse(localStorage.getItem('dsalah_rates_base_map') || '{}'); } catch (e) {}
-
-      // تحديث الذاكرة من جدول الأسعار إن كان محملاً
       document.querySelectorAll('table tr').forEach(function(tr) {
         Array.from(tr.cells || []).forEach(function(td) {
           const inp = td.querySelector('input');
@@ -442,120 +327,26 @@ window.addEventListener('load', function() {
       if (baseAmt > 0) return amt > baseAmt;
       if (curr === '$' || curr === 'USD') return amt > 110;
       return false;
-    };
+    }
 
-    // 1. إظهار (P2) في الإطار الخارجي في مجلد الفواتير لأي فاتورة تتجاوز قيمة عملتها في الجدول (مثل 141000 ARS)
+    // 1. إظهار (P2) في الإطار الخارجي في مجلد الفواتير لجميع الفواتير المزدوجة
     setInterval(function() {
       const invGal = document.getElementById('invGal');
       if (!invGal || invGal.offsetParent === null) return;
       invGal.querySelectorAll('div').forEach(function(card) {
         const inps = card.querySelectorAll('input');
-        if (inps.length >= 2) {
-          const curr = inps[0].value;
-          const amt = inps[1].value;
-          if (window.isDualInvoiceByCurrency(curr, amt, 1)) {
-            const titleEl = Array.from(card.querySelectorAll('*')).find(el => el.children.length === 0 && /\(P\)\s*$/.test(el.textContent.trim()));
-            if (titleEl) titleEl.textContent = titleEl.textContent.trim().replace(/\(P\)$/, '(P2)');
-          }
+        if (inps.length >= 2 && checkIsDual(inps[0].value, inps[1].value, 1)) {
+          const titleEl = Array.from(card.querySelectorAll('*')).find(el => el.children.length === 0 && /\(P\)\s*$/.test(el.textContent.trim()));
+          if (titleEl) titleEl.textContent = titleEl.textContent.trim().replace(/\(P\)$/, '(P2)');
         }
       });
-    }, 450);
+    }, 500);
 
-    // 2. تصحيح إجمالي الأرباح في التقرير ليكون دائماً مجموع البنود الثلاثة الظاهرة بدقة 100%
-    setInterval(function() {
+    // 2. تحديث تقرير الأرباح والمنصرفات فوراً ومن أول ضغطة (بدون تكرار الأرشيف وبدون اختفاء)
+    let busy = false;
+    setInterval(async function() {
       const profOut = document.getElementById('profOut');
-      if (!profOut || !profOut.innerHTML.trim()) return;
-      const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
-      const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
-      const verRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062A\u0648\u062B\u064A\u0642\u0627\u062A'));
-      const srvRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062E\u062F\u0645\u0627\u062A'));
-      const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
-      if (subRow && verRow && srvRow && totRow) {
-        const getNum = (r) => {
-          const el = Array.from(r.children).find(c => toEn(c.textContent).includes('SDG'));
-          return el ? (parseFloat(toEn(el.textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
-        };
-        const exactSum = getNum(subRow) + getNum(verRow) + getNum(srvRow);
-        const totEl = Array.from(totRow.children).find(c => toEn(c.textContent).includes('SDG'));
-        const targetTxt = exactSum.toLocaleString('en-US') + ' SDG';
-        if (totEl && totEl.textContent.trim() !== targetTxt) totEl.textContent = targetTxt;
-      }
-    }, 350);
-
-    // 3. تحديث count الفواتير المزدوجة في تقرير الأرباح مباشرةً بنفس القاعدة (amt > baseAmt لكل عملة)
-    document.addEventListener('click', function(e) {
-      const btn = e.target.closest('button');
-      if (!btn || !btn.innerText || !btn.innerText.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) return;
-      setTimeout(async function() {
-        try {
-          const profOut = document.getElementById('profOut');
-          if (!profOut || !profOut.innerHTML.trim() || typeof db === 'undefined') return;
-          const p = document.getElementById('pPeriod')?.value || 'day';
-          const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
-          let sDt = dt, eDt = dt;
-          if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
-          else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
-          else if (p === 'custom') { eDt = document.getElementById('pDateTo')?.value || dt; }
-
-          const br = document.getElementById('pBr')?.value || 'all';
-          const uid = document.getElementById('pUsr')?.value || 'all';
-          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
-          if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
-          else if (br !== 'all') q = q.eq('branch_name', br);
-          if (uid !== 'all') q = q.eq('user_id', uid);
-
-          const res = await q;
-          const list = (res && res.data) ? res.data : [];
-          let liveDualCount = 0;
-          let archDualCount = 0;
-          const liveDatesWithInvs = new Set();
-          list.forEach(function(r) {
-            if (r.record_type === 'invoice') {
-              liveDatesWithInvs.add(r.record_date);
-              if (window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) liveDualCount += 1;
-            }
-          });
-          list.forEach(function(r) {
-            if (r.record_type === 'prof_dual_archive' && !liveDatesWithInvs.has(r.record_date)) {
-              archDualCount += (Number(r.amount) || 0);
-            }
-          });
-          let dualCount = liveDualCount + archDualCount;
-
-          const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
-          const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
-          const dRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629'));
-          const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
-          if (sRow && dRow && subRow) {
-            const subMatch = toEn(subRow.children[0].textContent).match(/\d+/);
-            const totalInvs = subMatch ? parseInt(subMatch[0], 10) : 0;
-            if (dualCount > totalInvs) dualCount = totalInvs;
-            const singleCount = Math.max(0, totalInvs - dualCount);
-            const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || document.getElementById('ownInvFee')?.value || '80000') || 80000;
-            const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
-            const dualFee = p1 + p2;
-
-            sRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0641\u0631\u062F\u0629 (' + singleCount + '\u00D7' + p1.toLocaleString('en-US') + '):';
-            sRow.children[1].textContent = (singleCount * p1).toLocaleString('en-US') + ' SDG';
-            dRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629 (' + dualCount + '\u00D7' + dualFee.toLocaleString('en-US') + '):';
-            dRow.children[1].textContent = (dualCount * dualFee).toLocaleString('en-US') + ' SDG';
-            subRow.children[1].textContent = ((singleCount * p1) + (dualCount * dualFee)).toLocaleString('en-US') + ' SDG';
-          }
-        } catch (err) {}
-      }, 750);
-    }, true);
-  }, 1000);
-});
-</script>
-<script>
-window.addEventListener('load', function() {
-  setTimeout(function() {
-    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
-
-    let isSyncingProf = false;
-    async function syncProfitReportInstant() {
-      const profOut = document.getElementById('profOut');
-      if (!profOut || !profOut.innerHTML.trim() || isSyncingProf) return;
+      if (!profOut || !profOut.innerHTML.trim() || busy) return;
 
       const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
       const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
@@ -566,10 +357,8 @@ window.addEventListener('load', function() {
       const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
       if (!sRow || !dRow || !subRow || !totRow) return;
 
-      // إذا كان هذا العنصر الحالي قد تم تحديثه بالفعل، لا نعيد الكتابة
-      if (sRow.dataset.synced === '1') return;
-
-      isSyncingProf = true;
+      if (sRow.dataset.dsDone === '1') return;
+      busy = true;
       try {
         const p = document.getElementById('pPeriod')?.value || 'day';
         const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
@@ -593,22 +382,18 @@ window.addEventListener('load', function() {
           const list = (res && res.data) ? res.data : [];
           let liveDual = 0, archDual = 0;
           const liveDates = new Set();
-          const archInvoiceDates = new Set();
+          const archDates = new Set();
 
           list.forEach(function(r) {
             if (r.record_type === 'invoice') {
               liveDates.add(r.record_date);
-              if (typeof window.isDualInvoiceByCurrency === 'function' && window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) {
-                liveDual += 1;
-              }
+              if (checkIsDual(r.currency, r.amount, r.invoice_count)) liveDual += 1;
             } else if (r.record_type === 'prof_arch_invoice' || r.record_type === 'rep_arch_invoice') {
-              archInvoiceDates.add(r.record_date);
+              archDates.add(r.record_date);
             }
           });
-
-          // احتساب الأرشيف المزدوج فقط في الأيام التي تحتوي فعلياً على فواتير مؤرشفة وليست حية
           list.forEach(function(r) {
-            if (r.record_type === 'prof_dual_archive' && !liveDates.has(r.record_date) && archInvoiceDates.has(r.record_date)) {
+            if (r.record_type === 'prof_dual_archive' && !liveDates.has(r.record_date) && archDates.has(r.record_date)) {
               archDual += (Number(r.amount) || 0);
             }
           });
@@ -640,13 +425,11 @@ window.addEventListener('load', function() {
         const grandTotal = invTotalSdg + getNum(verRow) + getNum(srvRow);
         totRow.children[1].textContent = grandTotal.toLocaleString('en-US') + ' SDG';
 
-        sRow.dataset.synced = '1';
+        sRow.dataset.dsDone = '1';
       } catch (e) {} finally {
-        isSyncingProf = false;
+        busy = false;
       }
-    }
-
-    setInterval(syncProfitReportInstant, 300);
+    }, 350);
   }, 1000);
 });
 </script>
