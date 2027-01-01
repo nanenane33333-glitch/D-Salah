@@ -417,25 +417,34 @@ window.addEventListener('load', function() {
       return window._dsSupaCfg;
     }
 
-    // 1. جلب أحدث قيم الفوائد من السحابة لجميع المستخدمين (المالك + العملاء + الجوال + اللابتوب)
+    // 1. جلب أحدث قيم الفوائد من جدول settings الأصلي (id = 1) لجميع الأجهزة والعملاء
     async function pullCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const res = await fetch(cfg.url + '/rest/v1/records?record_type=eq.invoice&currency=eq.__FEES__&order=id.desc&limit=1', {
+        const res = await fetch(cfg.url + '/rest/v1/settings?id=eq.1&select=*', {
           headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
         });
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data[0]) {
-          const row = data[0];
-          // فك القيم الرقمية المحفوظة في amount (p1 * 1000000 + p2) و invoice_count (p3)
-          const packed = Number(row.amount) || 0;
-          const p1 = Math.floor(packed / 10000000);
-          const p2 = Math.round(packed % 10000000);
-          const p3 = Number(row.invoice_count) || 0;
+          const rawVal = Number(data[0].invoice_fee_sdg) || 0;
+          let p1 = 0, p2 = 0, p3 = 0;
 
-          if (p1 >= 1000) localStorage.setItem('dsalah_fee_1', String(p1));
+          if (rawVal >= 1000000000000) {
+            // فك القيم الثلاث المشفرة رقمياً: p1 * 10^10 + p2 * 10^5 + (p3 / 10)
+            p1 = Math.floor(rawVal / 10000000000);
+            const rem = rawVal % 10000000000;
+            p2 = Math.floor(rem / 100000) * 10;
+            p3 = Math.round((rem % 100000) * 10);
+          } else if (rawVal > 0) {
+            p1 = rawVal;
+          }
+
+          if (p1 >= 1000) {
+            localStorage.setItem('dsalah_fee_1', String(p1));
+            localStorage.setItem('sl_inv_fee', String(p1));
+          }
           if (p2 >= 1000) localStorage.setItem('dsalah_fee_2', String(p2));
           if (p3 >= 1000) localStorage.setItem('dsalah_fee_3', String(p3));
 
@@ -453,65 +462,31 @@ window.addEventListener('load', function() {
       } catch (e) {}
     }
 
-    // 2. رفع القيم الرقمية الثلاثة إلى السحابة مع user_id صالح ليقبله Supabase فوراً ويعمّمه على الجوال والعملاء
+    // 2. حفظ القيم الثلاث في جدول settings (id = 1) مع إشعار تأكيد فوري
     async function pushCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000;
-        const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '90000') || 90000;
-        const p3 = parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000;
-        const packedNumeric = (p1 * 10000000) + p2;
+        const p1 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000);
+        const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '90000') || 90000);
+        const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000);
 
-        // جلب user_id و branch_name صالحين من آخر سجل أو من الجلسة الحالية
-        let validUid = null, validBr = 'الإدارة العليا';
-        try {
-          const uObj = JSON.parse(localStorage.getItem('sl_user') || localStorage.getItem('dsalah_user') || 'null');
-          if (uObj && uObj.id) validUid = uObj.id;
-          if (uObj && uObj.branch_name) validBr = uObj.branch_name;
-        } catch (e) {}
+        // دمج القيم الثلاث في رقم واحد في عمود invoice_fee_sdg داخل جدول settings (id=1)
+        const packedVal = (p1 * 10000000000) + (Math.round(p2 / 10) * 100000) + Math.round(p3 / 10);
 
-        if (!validUid) {
-          const sampleRes = await fetch(cfg.url + '/rest/v1/records?select=user_id,branch_name&user_id=not.is.null&limit=1', {
-            headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-          });
-          if (sampleRes.ok) {
-            const sData = await sampleRes.json();
-            if (Array.isArray(sData) && sData[0]) {
-              validUid = sData[0].user_id;
-              if (sData[0].branch_name) validBr = sData[0].branch_name;
-            }
-          }
-        }
-
-        await fetch(cfg.url + '/rest/v1/records?record_type=eq.invoice&currency=eq.__FEES__', {
-          method: 'DELETE',
-          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-        });
-
-        const payload = {
-          record_type: 'invoice',
-          record_date: '2020-01-01',
-          currency: '__FEES__',
-          amount: packedNumeric,
-          invoice_count: Math.round(p3),
-          branch_name: validBr
-        };
-        if (validUid) payload.user_id = validUid;
-
-        const insRes = await fetch(cfg.url + '/rest/v1/records', {
-          method: 'POST',
+        const updRes = await fetch(cfg.url + '/rest/v1/settings?id=eq.1', {
+          method: 'PATCH',
           headers: {
             'apikey': cfg.key,
             'Authorization': 'Bearer ' + cfg.key,
             'Content-Type': 'application/json',
             'Prefer': 'return=minimal'
           },
-          body: JSON.stringify([payload])
+          body: JSON.stringify({ invoice_fee_sdg: packedVal })
         });
 
-        if (insRes.ok && typeof showToast === 'function') {
-          showToast('\u2601\uFE0F \u062A\u0645\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0633\u062D\u0627\u0628\u064A\u0629 (' + p1 + ' / ' + p2 + ') \u0644\u0644\u062C\u0648\u0627\u0644 \u0648\u0627\u0644\u0639\u0645\u0644\u0627\u0621');
+        if (updRes.ok && typeof showToast === 'function') {
+          showToast('\u2601\uFE0F \u062A\u0645\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0633\u062D\u0627\u0628\u064A\u0629 (' + p1 + ' / ' + p2 + ' / ' + p3 + ') \u0644\u0644\u062C\u0648\u0627\u0644 \u0648\u0627\u0644\u0639\u0645\u0644\u0627\u0621');
         }
       } catch (e) {}
     }
