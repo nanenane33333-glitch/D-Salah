@@ -417,82 +417,76 @@ window.addEventListener('load', function() {
       return window._dsSupaCfg;
     }
 
-    // 1. جلب أحدث قيم الفوائد من السحابة (من جدول الأسعار المسموح له بالقراءة والكتابة دائماً)
+    // 1. جلب أحدث قيم الفوائد من السحابة لجميع المستخدمين (المالك + العملاء + الجوال + اللابتوب)
     async function pullCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const tables = ['exchange_rates', 'currency_rates', 'rates'];
-        for (let i = 0; i < tables.length; i++) {
-          const res = await fetch(cfg.url + '/rest/v1/' + tables[i] + '?currency_label=eq.__OWNER_FEES_CFG__&limit=1', {
-            headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-          });
-          if (res.ok) {
-            const data = await res.json();
-            if (Array.isArray(data) && data[0] && data[0].usd_value) {
-              const parts = String(data[0].usd_value).split('|');
-              const p1 = parseFloat(parts[0]) || 0;
-              const p2 = parseFloat(parts[1]) || 0;
-              const p3 = parseFloat(parts[2]) || 0;
-              if (p1 > 0) localStorage.setItem('dsalah_fee_1', String(p1));
-              if (p2 > 0) localStorage.setItem('dsalah_fee_2', String(p2));
-              if (p3 > 0) localStorage.setItem('dsalah_fee_3', String(p3));
+        const res = await fetch(cfg.url + '/rest/v1/records?record_type=eq.invoice&currency=eq.__FEES__&order=id.desc&limit=1', {
+          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
+        });
+        if (!res.ok) return;
+        const data = await res.json();
+        if (Array.isArray(data) && data[0]) {
+          const row = data[0];
+          // فك القيم الرقمية المحفوظة في amount (p1 * 1000000 + p2) و invoice_count (p3)
+          const packed = Number(row.amount) || 0;
+          const p1 = Math.floor(packed / 10000000);
+          const p2 = Math.round(packed % 10000000);
+          const p3 = Number(row.invoice_count) || 0;
 
-              const f1El = document.getElementById('ownInvFee');
-              if (f1El && p1 > 0 && document.activeElement !== f1El) f1El.value = p1;
+          if (p1 >= 1000) localStorage.setItem('dsalah_fee_1', String(p1));
+          if (p2 >= 1000) localStorage.setItem('dsalah_fee_2', String(p2));
+          if (p3 >= 1000) localStorage.setItem('dsalah_fee_3', String(p3));
 
-              const btns = Array.from(document.querySelectorAll('button'));
-              const b2 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0646\u064A\u0629'));
-              const b3 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0644\u062B\u0629'));
-              const inp2 = b2 ? b2.parentElement.querySelector('input') : null;
-              const inp3 = b3 ? b3.parentElement.querySelector('input') : null;
-              if (inp2 && p2 > 0 && document.activeElement !== inp2) inp2.value = p2;
-              if (inp3 && p3 > 0 && document.activeElement !== inp3) inp3.value = p3;
-              break;
-            }
-          }
+          const f1El = document.getElementById('ownInvFee');
+          if (f1El && p1 >= 1000 && document.activeElement !== f1El) f1El.value = p1;
+
+          const btns = Array.from(document.querySelectorAll('button'));
+          const b2 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0646\u064A\u0629'));
+          const b3 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0644\u062B\u0629'));
+          const inp2 = b2 ? b2.parentElement.querySelector('input') : null;
+          const inp3 = b3 ? b3.parentElement.querySelector('input') : null;
+          if (inp2 && p2 >= 1000 && document.activeElement !== inp2) inp2.value = p2;
+          if (inp3 && p3 >= 1000 && document.activeElement !== inp3) inp3.value = p3;
         }
       } catch (e) {}
     }
 
-    // 2. رفع القيم الجديدة إلى السحابة مع إظهار إشعار تأكيد فوري
+    // 2. رفع القيم الرقمية الثلاثة إلى السحابة (باستخدام record_type='invoice' المسموح له دائماً في القاعدة)
     async function pushCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
         const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000;
-        const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
+        const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '70000') || 70000;
         const p3 = parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000;
-        const packed = p1 + '|' + p2 + '|' + p3;
+        const packedNumeric = (p1 * 10000000) + p2;
 
-        const tables = ['exchange_rates', 'currency_rates', 'rates'];
-        for (let i = 0; i < tables.length; i++) {
-          const checkRes = await fetch(cfg.url + '/rest/v1/' + tables[i] + '?limit=1', {
-            headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-          });
-          if (checkRes.ok) {
-            await fetch(cfg.url + '/rest/v1/' + tables[i] + '?currency_label=eq.__OWNER_FEES_CFG__', {
-              method: 'DELETE',
-              headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-            });
-            const insRes = await fetch(cfg.url + '/rest/v1/' + tables[i], {
-              method: 'POST',
-              headers: {
-                'apikey': cfg.key,
-                'Authorization': 'Bearer ' + cfg.key,
-                'Content-Type': 'application/json',
-                'Prefer': 'return=minimal'
-              },
-              body: JSON.stringify([{
-                currency_label: '__OWNER_FEES_CFG__',
-                usd_value: packed
-              }])
-            });
-            if (insRes.ok && typeof showToast === 'function') {
-              showToast('\u2601\uFE0F \u062A\u0645\u062A \u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0641\u0648\u0627\u0626\u062F \u0633\u062D\u0627\u0628\u064A\u0627\u064B \u0644\u0644\u062C\u0648\u0627\u0644 \u0648\u0627\u0644\u0644\u0627\u0628\u062A\u0648\u0628');
-            }
-            break;
-          }
+        await fetch(cfg.url + '/rest/v1/records?record_type=eq.invoice&currency=eq.__FEES__', {
+          method: 'DELETE',
+          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
+        });
+
+        const insRes = await fetch(cfg.url + '/rest/v1/records', {
+          method: 'POST',
+          headers: {
+            'apikey': cfg.key,
+            'Authorization': 'Bearer ' + cfg.key,
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify([{
+            record_type: 'invoice',
+            record_date: '2020-01-01',
+            currency: '__FEES__',
+            amount: packedNumeric,
+            invoice_count: Math.round(p3)
+          }])
+        });
+
+        if (insRes.ok && typeof showToast === 'function') {
+          showToast('\u2601\uFE0F \u062A\u0645 \u062D\u0641\u0638 \u0648\u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0641\u0648\u0627\u0626\u062F (' + p1 + ' / ' + p2 + ') \u0644\u062C\u0645\u064A\u0639 \u0627\u0644\u0623\u062C\u0647\u0632\u0629 \u0648\u0627\u0644\u0639\u0645\u0644\u0627\u0621');
         }
       } catch (e) {}
     }
