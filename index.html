@@ -24,7 +24,7 @@ window.addEventListener('load', function() {
         if (v3 > 0) localStorage.setItem('dsalah_fee_3', String(v3));
       }
       return {
-        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '110000') || 110000,
+        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '120000') || 120000,
         p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '50000') || 50000,
         p3: parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000,
         inp2: inp2,
@@ -71,7 +71,6 @@ window.addEventListener('load', function() {
       return baseAmt;
     }
 
-    // قفل الكتابة العشوائية لمنع الارتجاف نهائياً 100%
     let allowWrite = false;
     function lockEl(el, props) {
       if (!el || el.dataset.dsLocked) return;
@@ -104,13 +103,19 @@ window.addEventListener('load', function() {
       const rateEl = document.getElementById('calcSdgRate');
       const autoCntEl = document.getElementById('calcAutoCnt');
       const usdEl = document.getElementById('resUsd');
-      const feeEl = document.getElementById('resFeeSdg');
-      const totEl = document.getElementById('resTotalSdg');
       if (!currEl || !amtEl || !autoCntEl) return;
 
+      // العثور على عناصر النتيجة السفلية مباشرةً من خلال تسمياتها في صندوق النتيجة
+      const calcBox = autoCntEl.closest('.card') || autoCntEl.parentElement.parentElement;
+      const allRows = Array.from(calcBox.querySelectorAll('div')).filter(function(d) { return d.children.length === 2; });
+      const feeRow = allRows.find(function(d) { return d.textContent.includes('\u0627\u0644\u0632\u064A\u0627\u062F\u0629'); });
+      const totRow = allRows.find(function(d) { return d.textContent.includes('\u0627\u0644\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0646\u0647\u0627\u0626\u064A'); });
+      const feeValEl = feeRow ? Array.from(feeRow.children).find(function(c) { return c.textContent.includes('SDG'); }) : document.getElementById('resFeeSdg');
+      const totValEl = totRow ? Array.from(totRow.children).find(function(c) { return c.textContent.includes('SDG'); }) : document.getElementById('resTotalSdg');
+
       lockEl(autoCntEl, ['value']);
-      lockEl(feeEl, ['innerText', 'textContent', 'innerHTML']);
-      lockEl(totEl, ['innerText', 'textContent', 'innerHTML']);
+      lockEl(feeValEl, ['innerText', 'textContent', 'innerHTML']);
+      lockEl(totValEl, ['innerText', 'textContent', 'innerHTML']);
 
       const curr = String(currEl.value || '').trim().toUpperCase();
       const amt = parseFloat(toEn(amtEl.value).replace(/,/g, '')) || 0;
@@ -118,7 +123,6 @@ window.addEventListener('load', function() {
       const usdVal = parseFloat(toEn(usdEl ? usdEl.textContent : '0').replace(/[^\d.]/g, '')) || 0;
       const baseAmt = getExactBaseAmount(curr);
 
-      // 140,000 = 1 | 141,000..280,000 = 2 | 281,000..420,000 = 3
       let cnt = 1;
       if (amt > 0) {
         if (baseAmt > 0) {
@@ -130,7 +134,6 @@ window.addEventListener('load', function() {
         }
       }
 
-      // 110,000 + 50,000 = 160,000 SDG للفاتورتين
       let totalFee = f.p1;
       if (cnt === 2) totalFee = f.p1 + f.p2;
       else if (cnt >= 3) totalFee = f.p1 + f.p2 + (f.p3 * (cnt - 2));
@@ -141,8 +144,8 @@ window.addEventListener('load', function() {
       allowWrite = true;
       try {
         autoCntEl.value = cnt + ' \u0641\u0627\u062A\u0648\u0631\u0629 (+ ' + totalFee.toLocaleString('en-US') + ' SDG)';
-        if (feeEl) feeEl.textContent = totalFee.toLocaleString('en-US') + ' SDG';
-        if (totEl && exchSdg > 0) totEl.textContent = finalTot.toLocaleString('en-US') + ' SDG';
+        if (feeValEl) feeValEl.textContent = totalFee.toLocaleString('en-US') + ' SDG';
+        if (totValEl && exchSdg > 0) totValEl.textContent = finalTot.toLocaleString('en-US') + ' SDG';
       } finally {
         allowWrite = false;
       }
