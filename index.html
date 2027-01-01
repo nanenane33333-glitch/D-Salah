@@ -38,16 +38,48 @@ window.addEventListener('load', function() {
     if (initF.inp3 && localStorage.getItem('dsalah_fee_3')) initF.inp3.value = initF.p3;
 
     let allowWrite = false;
-    function lockElementWrite(el, prop) {
-      if (!el || el.dataset.lockedProp) return;
-      el.dataset.lockedProp = '1';
-      const desc = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el), prop);
-      if (desc && desc.set && desc.get) {
-        Object.defineProperty(el, prop, {
-          get: function() { return desc.get.call(this); },
-          set: function(val) { if (allowWrite) desc.set.call(this, val); }
-        });
-      }
+    function lockElementWrite(el, props) {
+      if (!el || el.dataset.lockedProps) return;
+      el.dataset.lockedProps = '1';
+      props.forEach(function(prop) {
+        let proto = el;
+        let desc = null;
+        while (proto && !desc) {
+          desc = Object.getOwnPropertyDescriptor(proto, prop);
+          proto = Object.getPrototypeOf(proto);
+        }
+        if (desc && desc.set && desc.get) {
+          Object.defineProperty(el, prop, {
+            get: function() { return desc.get.call(this); },
+            set: function(val) { if (allowWrite) desc.set.call(this, val); }
+          });
+        }
+      });
+    }
+
+    // قراءة القيمة الأساسية للعملة من جدول الأسعار (سواء نص أو داخل input)
+    function getBaseCurrencyAmount(curr) {
+      let baseAmt = 0;
+      document.querySelectorAll('table tr').forEach(function(tr) {
+        const rowTxt = toEn(tr.textContent || '').toUpperCase();
+        const inps = Array.from(tr.querySelectorAll('input'));
+        const inpVals = inps.map(function(i) { return toEn(i.value || '').toUpperCase(); }).join(' ');
+        const combined = (rowTxt + ' ' + inpVals).trim();
+
+        const symRegex = new RegExp('(^|[^A-Z])' + curr.replace('$', '\\$') + '([^A-Z]|$)');
+        if (symRegex.test(combined)) {
+          // البحث عن المبلغ الأساسي للعملة (أول رقم كبير في الصف أو بجانب رمز العملة)
+          const cell0 = tr.cells && tr.cells[0] ? tr.cells[0] : null;
+          const c0Inp = cell0 ? cell0.querySelector('input') : null;
+          const c0Raw = toEn(c0Inp ? c0Inp.value : (cell0 ? cell0.textContent : '')).trim();
+          const numM = c0Raw.match(/[\d,.]+/);
+          if (numM) {
+            const v = parseFloat(numM[0].replace(/,/g, '')) || 0;
+            if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
+          }
+        }
+      });
+      return baseAmt;
     }
 
     function computeCleanCalc() {
@@ -60,38 +92,17 @@ window.addEventListener('load', function() {
       const totEl = document.getElementById('resTotalSdg');
       if (!currEl || !amtEl) return;
 
-      lockElementWrite(autoCntEl, 'value');
-      lockElementWrite(feeEl, 'innerText');
-      lockElementWrite(totEl, 'innerText');
+      lockElementWrite(autoCntEl, ['value']);
+      lockElementWrite(feeEl, ['innerText', 'textContent', 'innerHTML']);
+      lockElementWrite(totEl, ['innerText', 'textContent', 'innerHTML']);
 
       const fees = readOwnerFees();
       const curr = String(currEl.value || '').trim().toUpperCase();
       const amt = parseFloat(toEn(amtEl.value).replace(/,/g, '')) || 0;
       const rate = parseFloat(toEn(rateEl ? rateEl.value : '0').replace(/,/g, '')) || 0;
-      const usdVal = parseFloat(toEn(usdEl ? usdEl.innerText : '0').replace(/[^\d.]/g, '')) || 0;
+      const usdVal = parseFloat(toEn(usdEl ? usdEl.textContent : '0').replace(/[^\d.]/g, '')) || 0;
 
-      // استخراج القيمة الأساسية للعملة من جدول الأسعار (أو القائمة المنسدلة نفسها)
-      let baseAmt = 0;
-      const selOpt = currEl.options && currEl.selectedIndex >= 0 ? currEl.options[currEl.selectedIndex] : null;
-      if (selOpt) {
-        const optTxt = toEn(selOpt.text || '').toUpperCase();
-        const optNum = optTxt.match(/[\d,.]+/);
-        if (optNum) baseAmt = parseFloat(optNum[0].replace(/,/g, '')) || 0;
-      }
-
-      if (baseAmt === 0) {
-        document.querySelectorAll('table tr').forEach(function(tr) {
-          Array.from(tr.cells || []).forEach(function(td) {
-            const raw = toEn(td.innerText || '').trim().toUpperCase();
-            const sym = raw.replace(/[\d,\.\s]+/g, '').trim();
-            const numM = raw.match(/[\d,.]+/);
-            if (sym === curr && numM) {
-              const v = parseFloat(numM[0].replace(/,/g, '')) || 0;
-              if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
-            }
-          });
-        });
-      }
+      const baseAmt = getBaseCurrencyAmount(curr);
 
       // المعادلة الدقيقة: 140,000 = 1 | 141,000..280,000 = 2 | 281,000..420,000 = 3 وهكذا
       let cnt = 1;
@@ -105,7 +116,6 @@ window.addEventListener('load', function() {
         }
       }
 
-      // حساب الزيادة من قيم لوحة مالك النظام (الأولى + الثانية + الثالثة وما فوق)
       let totalFee = fees.p1;
       if (cnt === 2) totalFee = fees.p1 + fees.p2;
       else if (cnt >= 3) totalFee = fees.p1 + fees.p2 + (fees.p3 * (cnt - 2));
@@ -116,8 +126,8 @@ window.addEventListener('load', function() {
       allowWrite = true;
       try {
         if (autoCntEl) autoCntEl.value = cnt + ' \u0641\u0627\u062A\u0648\u0631\u0629 (+ ' + totalFee.toLocaleString('en-US') + ' SDG)';
-        if (feeEl) feeEl.innerText = totalFee.toLocaleString('en-US') + ' SDG';
-        if (totEl && exchSdg > 0) totEl.innerText = finalTot.toLocaleString('en-US') + ' SDG';
+        if (feeEl) feeEl.textContent = totalFee.toLocaleString('en-US') + ' SDG';
+        if (totEl && exchSdg > 0) totEl.textContent = finalTot.toLocaleString('en-US') + ' SDG';
       } finally {
         allowWrite = false;
       }
