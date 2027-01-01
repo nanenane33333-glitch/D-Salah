@@ -404,4 +404,137 @@ window.addEventListener('load', function() {
   }, 1200);
 });
 </script>
+<script>
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
+
+    // دالة موحدة لفحص هل الفاتورة مزدوجة (P2) بناءً على تجاوز قيمة العملة في الجدول مباشرةً (مثل 141000 ARS > 140000 ARS)
+    window.isDualInvoiceByCurrency = function(currRaw, amtRaw, invCntRaw) {
+      if ((Number(invCntRaw) || 1) >= 2) return true;
+      const curr = String(currRaw || '').trim().toUpperCase();
+      const amt = parseFloat(toEn(String(amtRaw || '0')).replace(/,/g, '')) || 0;
+      if (!curr || amt <= 0) return false;
+
+      let cache = {};
+      try { cache = JSON.parse(localStorage.getItem('dsalah_rates_base_map') || '{}'); } catch (e) {}
+
+      // تحديث الذاكرة من جدول الأسعار إن كان محملاً
+      document.querySelectorAll('table tr').forEach(function(tr) {
+        Array.from(tr.cells || []).forEach(function(td) {
+          const inp = td.querySelector('input');
+          const cellTxt = toEn(inp ? inp.value : td.textContent).trim().toUpperCase();
+          const sym = cellTxt.replace(/[0-9.,\s\-_]/g, '').trim();
+          if (sym && sym.length <= 6) {
+            const m = cellTxt.match(/[\d,.]+/);
+            if (m) {
+              const v = parseFloat(m[0].replace(/,/g, '')) || 0;
+              if (v > 0) cache[sym] = v;
+            }
+          }
+        });
+      });
+      if (Object.keys(cache).length > 0) {
+        try { localStorage.setItem('dsalah_rates_base_map', JSON.stringify(cache)); } catch (e) {}
+      }
+
+      const baseAmt = parseFloat(cache[curr] || '0') || 0;
+      if (baseAmt > 0) return amt > baseAmt;
+      if (curr === '$' || curr === 'USD') return amt > 110;
+      return false;
+    };
+
+    // 1. إظهار (P2) في الإطار الخارجي في مجلد الفواتير لأي فاتورة تتجاوز قيمة عملتها في الجدول (مثل 141000 ARS)
+    setInterval(function() {
+      const invGal = document.getElementById('invGal');
+      if (!invGal || invGal.offsetParent === null) return;
+      invGal.querySelectorAll('div').forEach(function(card) {
+        const inps = card.querySelectorAll('input');
+        if (inps.length >= 2) {
+          const curr = inps[0].value;
+          const amt = inps[1].value;
+          if (window.isDualInvoiceByCurrency(curr, amt, 1)) {
+            const titleEl = Array.from(card.querySelectorAll('div,span,b')).find(el => el.children.length === 0 && /\(P\)\s*$/.test(el.textContent.trim()));
+            if (titleEl) titleEl.textContent = titleEl.textContent.trim().replace(/\(P\)$/, '(P2)');
+          }
+        }
+      });
+    }, 450);
+
+    // 2. تصحيح إجمالي الأرباح في التقرير ليكون دائماً مجموع البنود الثلاثة الظاهرة بدقة 100%
+    setInterval(function() {
+      const profOut = document.getElementById('profOut');
+      if (!profOut || !profOut.innerHTML.trim()) return;
+      const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
+      const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
+      const verRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062A\u0648\u062B\u064A\u0642\u0627\u062A'));
+      const srvRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062E\u062F\u0645\u0627\u062A'));
+      const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
+      if (subRow && verRow && srvRow && totRow) {
+        const getNum = (r) => {
+          const el = Array.from(r.children).find(c => toEn(c.textContent).includes('SDG'));
+          return el ? (parseFloat(toEn(el.textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
+        };
+        const exactSum = getNum(subRow) + getNum(verRow) + getNum(srvRow);
+        const totEl = Array.from(totRow.children).find(c => toEn(c.textContent).includes('SDG'));
+        const targetTxt = exactSum.toLocaleString('en-US') + ' SDG';
+        if (totEl && totEl.textContent.trim() !== targetTxt) totEl.textContent = targetTxt;
+      }
+    }, 350);
+
+    // 3. تحديث count الفواتير المزدوجة في تقرير الأرباح مباشرةً بنفس القاعدة (amt > baseAmt لكل عملة)
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (!btn || !btn.innerText || !btn.innerText.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) return;
+      setTimeout(async function() {
+        try {
+          const profOut = document.getElementById('profOut');
+          if (!profOut || !profOut.innerHTML.trim() || typeof db === 'undefined') return;
+          const p = document.getElementById('pPeriod')?.value || 'day';
+          const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
+          let sDt = dt, eDt = dt;
+          if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
+          else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
+          else if (p === 'custom') { eDt = document.getElementById('pDateTo')?.value || dt; }
+
+          const br = document.getElementById('pBr')?.value || 'all';
+          const uid = document.getElementById('pUsr')?.value || 'all';
+          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
+          if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
+          else if (br !== 'all') q = q.eq('branch_name', br);
+          if (uid !== 'all') q = q.eq('user_id', uid);
+
+          const res = await q;
+          const list = (res && res.data) ? res.data : [];
+          let dualCount = 0;
+          list.forEach(function(r) {
+            if (r.record_type === 'prof_dual_archive') dualCount += (Number(r.amount) || 0);
+            else if (r.record_type === 'invoice' && window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) dualCount += 1;
+          });
+
+          const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
+          const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
+          const dRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629'));
+          const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
+          if (sRow && dRow && subRow) {
+            const subMatch = toEn(subRow.children[0].textContent).match(/\d+/);
+            const totalInvs = subMatch ? parseInt(subMatch[0], 10) : 0;
+            if (dualCount > totalInvs) dualCount = totalInvs;
+            const singleCount = Math.max(0, totalInvs - dualCount);
+            const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || document.getElementById('ownInvFee')?.value || '80000') || 80000;
+            const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
+            const dualFee = p1 + p2;
+
+            sRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0641\u0631\u062F\u0629 (' + singleCount + '\u00D7' + p1.toLocaleString('en-US') + '):';
+            sRow.children[1].textContent = (singleCount * p1).toLocaleString('en-US') + ' SDG';
+            dRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629 (' + dualCount + '\u00D7' + dualFee.toLocaleString('en-US') + '):';
+            dRow.children[1].textContent = (dualCount * dualFee).toLocaleString('en-US') + ' SDG';
+            subRow.children[1].textContent = ((singleCount * p1) + (dualCount * dualFee)).toLocaleString('en-US') + ' SDG';
+          }
+        } catch (err) {}
+      }, 750);
+    }, true);
+  }, 1000);
+});
+</script>
 </body></html>
