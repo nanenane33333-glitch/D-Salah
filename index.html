@@ -292,4 +292,101 @@ window.addEventListener('load', function() {
   }, 1200);
 });
 </script>
+<script>
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
+
+    function getFees() {
+      const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || document.getElementById('ownInvFee')?.value || '80000') || 80000;
+      const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
+      return { p1: p1, p2: p2, dual: p1 + p2 };
+    }
+
+    async function fixProfitReportDuals() {
+      const profOut = document.getElementById('profOut');
+      if (!profOut || !profOut.innerHTML.trim() || profOut.dataset.p2Fixed === '1') return;
+
+      const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
+      const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
+      const dRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629'));
+      const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
+      const verRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062A\u0648\u062B\u064A\u0642\u0627\u062A'));
+      const srvRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062E\u062F\u0645\u0627\u062A'));
+      const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
+      if (!sRow || !dRow || !subRow || !totRow) return;
+
+      profOut.dataset.p2Fixed = '1';
+
+      try {
+        const p = document.getElementById('pPeriod')?.value || 'day';
+        const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
+        let sDt = dt, eDt = dt;
+        if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
+        else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
+        else if (p === 'custom') { eDt = document.getElementById('pDateTo')?.value || dt; }
+
+        const br = document.getElementById('pBr')?.value || 'all';
+        const uid = document.getElementById('pUsr')?.value || 'all';
+
+        let dualCount = 0;
+        if (typeof db !== 'undefined') {
+          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
+          if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
+          else if (br !== 'all') q = q.eq('branch_name', br);
+          if (uid !== 'all') q = q.eq('user_id', uid);
+
+          const res = await q;
+          const list = (res && res.data) ? res.data : [];
+          list.forEach(function(r) {
+            if (r.record_type === 'prof_dual_archive') {
+              dualCount += (Number(r.amount) || 0);
+            } else if (r.record_type === 'invoice') {
+              const amt = parseFloat(r.amount) || 0;
+              const curr = String(r.currency || '').trim().toUpperCase();
+              const invCnt = Number(r.invoice_count) || 1;
+              let usd = (curr === '$' || curr === 'USD') ? amt : 0;
+              if (usd === 0 && typeof window.lookupTableUsd === 'function') usd = window.lookupTableUsd(curr, amt);
+              if (invCnt >= 2 || (usd >= 111 && curr !== 'NOK')) dualCount += 1;
+            }
+          });
+        }
+
+        const subMatch = toEn(subRow.children[0].textContent).match(/\d+/);
+        const totalInvs = subMatch ? parseInt(subMatch[0], 10) : 0;
+        if (dualCount > totalInvs) dualCount = totalInvs;
+        const singleCount = Math.max(0, totalInvs - dualCount);
+
+        const fees = getFees();
+        const singleSdg = singleCount * fees.p1;
+        const dualSdg = dualCount * fees.dual;
+        const invTotalSdg = singleSdg + dualSdg;
+
+        sRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0641\u0631\u062F\u0629 (' + singleCount + '\u00D7' + fees.p1.toLocaleString('en-US') + '):';
+        sRow.children[1].textContent = singleSdg.toLocaleString('en-US') + ' SDG';
+
+        dRow.children[0].textContent = '\uD83E\uDDFE \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631 \u0627\u0644\u0645\u0632\u062F\u0648\u062C\u0629 (' + dualCount + '\u00D7' + fees.dual.toLocaleString('en-US') + '):';
+        dRow.children[1].textContent = dualSdg.toLocaleString('en-US') + ' SDG';
+
+        subRow.children[1].textContent = invTotalSdg.toLocaleString('en-US') + ' SDG';
+
+        const getRowNum = (r) => r ? (parseFloat(toEn(r.children[1].textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
+        const grandTotal = invTotalSdg + getRowNum(verRow) + getRowNum(srvRow);
+        totRow.children[1].textContent = grandTotal.toLocaleString('en-US') + ' SDG';
+      } catch (e) {}
+    }
+
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (btn && btn.innerText && btn.innerText.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) {
+        const profOut = document.getElementById('profOut');
+        if (profOut) profOut.dataset.p2Fixed = '0';
+        setTimeout(fixProfitReportDuals, 650);
+      }
+    }, true);
+
+    setInterval(fixProfitReportDuals, 500);
+  }, 1200);
+});
+</script>
 </body></html>
