@@ -4,7 +4,6 @@ window.addEventListener('load', function() {
   setTimeout(function() {
     const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
 
-    // 1. قراءة وحفظ الفوائد الحقيقية من لوحة مالك النظام (الأولى، الثانية، الثالثة)
     function readOwnerFees() {
       const f1El = document.getElementById('ownInvFee');
       if (f1El) {
@@ -26,7 +25,7 @@ window.addEventListener('load', function() {
         if (v3 > 0) localStorage.setItem('dsalah_fee_3', String(v3));
       }
       return {
-        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '100000') || 100000,
+        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '110000') || 110000,
         p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '40000') || 40000,
         p3: parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000,
         inp2: inp2,
@@ -34,12 +33,10 @@ window.addEventListener('load', function() {
       };
     }
 
-    // استعادة قيم مالك النظام المحفوظة إلى الحقول عند الفتح
     const initF = readOwnerFees();
     if (initF.inp2 && localStorage.getItem('dsalah_fee_2')) initF.inp2.value = initF.p2;
     if (initF.inp3 && localStorage.getItem('dsalah_fee_3')) initF.inp3.value = initF.p3;
 
-    // 2. قفل الكتابة العشوائية للمؤقتات القديمة على عناصر الحاسبة لمنع الارتجاف 100%
     let allowWrite = false;
     function lockElementWrite(el, prop) {
       if (!el || el.dataset.lockedProp) return;
@@ -53,14 +50,12 @@ window.addEventListener('load', function() {
       }
     }
 
-    // 3. دالة الحساب الموحدة والثابتة تماماً
     function computeCleanCalc() {
       const currEl = document.getElementById('calcCurr');
       const amtEl = document.getElementById('calcAmt');
       const rateEl = document.getElementById('calcSdgRate');
       const autoCntEl = document.getElementById('calcAutoCnt');
       const usdEl = document.getElementById('resUsd');
-      const baseEl = document.getElementById('resBaseSdg');
       const feeEl = document.getElementById('resFeeSdg');
       const totEl = document.getElementById('resTotalSdg');
       if (!currEl || !amtEl) return;
@@ -73,29 +68,41 @@ window.addEventListener('load', function() {
       const curr = String(currEl.value || '').trim().toUpperCase();
       const amt = parseFloat(toEn(amtEl.value).replace(/,/g, '')) || 0;
       const rate = parseFloat(toEn(rateEl ? rateEl.value : '0').replace(/,/g, '')) || 0;
+      const usdVal = parseFloat(toEn(usdEl ? usdEl.innerText : '0').replace(/[^\d.]/g, '')) || 0;
 
-      // البحث عن القيمة الأساسية للعملة من جدول الأسعار
+      // قراءة القيمة الأساسية للعملة من جدول الأسعار بدقة (بإزالة الفواصل والرموز)
       let baseAmt = 0;
+      let baseUsd = 0;
       document.querySelectorAll('table tr').forEach(function(tr) {
-        Array.from(tr.cells || []).forEach(function(td) {
-          const raw = toEn(td.innerText || '').trim().toUpperCase();
+        const cells = Array.from(tr.cells || []);
+        if (cells.length >= 2) {
+          const raw = toEn(cells[0].innerText || '').trim().toUpperCase();
           const sym = raw.replace(/[\d,\.\s]+/g, '').trim();
           const numM = raw.match(/[\d,.]+/);
           if (sym === curr && numM) {
             const v = parseFloat(numM[0].replace(/,/g, '')) || 0;
-            if (v > baseAmt) baseAmt = v;
+            const uInp = cells[1].querySelector('input');
+            const uV = uInp ? parseFloat(toEn(uInp.value).replace(/[^\d.]/g, '')) : parseFloat(toEn(cells[1].innerText).replace(/[^\d.]/g, ''));
+            if (v > 0 && (baseAmt === 0 || v < baseAmt)) {
+              baseAmt = v;
+              baseUsd = uV || 0;
+            }
           }
-        });
+        }
       });
 
+      // حساب عدد الفواتير: أي زيادة عن قيمة الفاتورة الأساسية ولو بـ 1 = فاتورتان
       let cnt = 1;
       if (amt > 0) {
         if (baseAmt > 0) {
           if (amt > (baseAmt * 2)) cnt = 3;
           else if (amt > baseAmt) cnt = 2;
-        } else if (curr === '$' || curr === 'USD') {
-          if (amt > 220) cnt = 3;
-          else if (amt > 110) cnt = 2;
+        } else if (baseUsd > 0 && usdVal > 0) {
+          if (usdVal > (baseUsd * 2) + 0.05) cnt = 3;
+          else if (usdVal > baseUsd + 0.05) cnt = 2;
+        } else if (usdVal > 0) {
+          if (usdVal > 220) cnt = 3;
+          else if (usdVal > 110) cnt = 2;
         }
       }
 
@@ -103,7 +110,6 @@ window.addEventListener('load', function() {
       if (cnt === 2) totalFee = fees.p1 + fees.p2;
       else if (cnt >= 3) totalFee = fees.p1 + fees.p2 + fees.p3;
 
-      const usdVal = parseFloat(toEn(usdEl ? usdEl.innerText : '0').replace(/[^\d.]/g, '')) || 0;
       const exchSdg = Math.round(usdVal * rate);
       const finalTot = exchSdg > 0 ? Math.round((exchSdg + totalFee) / 1000) * 1000 : 0;
 
@@ -117,16 +123,11 @@ window.addEventListener('load', function() {
       }
     }
 
-    // تحديث الحاسبة فور الكتابة أو تغيير العملة أو حفظ الفائدة
     document.addEventListener('input', function(e) {
-      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) {
-        setTimeout(computeCleanCalc, 20);
-      }
+      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 30);
     }, true);
     document.addEventListener('change', function(e) {
-      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) {
-        setTimeout(computeCleanCalc, 20);
-      }
+      if (e.target && ['calcAmt', 'calcCurr', 'calcSdgRate'].includes(e.target.id)) setTimeout(computeCleanCalc, 30);
     }, true);
     document.addEventListener('click', function(e) {
       const btn = e.target.closest('button');
@@ -135,7 +136,6 @@ window.addEventListener('load', function() {
       if (txt.includes('\u062D\u0641\u0638 \u0627\u0644\u0641\u0627\u0626\u062F\u0629') || txt.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629')) {
         setTimeout(function() { readOwnerFees(); computeCleanCalc(); }, 80);
       }
-      // تحديث تقرير الأرباح بالقيم الوقتية من لوحة مالك النظام عند الضغط على استخراج التقرير
       if (txt.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) {
         setTimeout(function() {
           const profOut = document.getElementById('profOut');
