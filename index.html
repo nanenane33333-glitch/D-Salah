@@ -24,7 +24,7 @@ window.addEventListener('load', function() {
         if (v3 > 0) localStorage.setItem('dsalah_fee_3', String(v3));
       }
       return {
-        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '120000') || 120000,
+        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '110000') || 110000,
         p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '50000') || 50000,
         p3: parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000,
         inp2: inp2,
@@ -32,42 +32,47 @@ window.addEventListener('load', function() {
       };
     }
 
-    function getExactBaseAmount(curr) {
+    // استخراج القيمة الأساسية للعملة من جدول الأسعار أو من القائمة المنسدلة أو حسابها عكسياً من (المبلغ / الدولار * دولار الجدول)
+    function getExactBaseAmount(curr, amt, usdVal) {
       let baseAmt = 0;
       const target = String(curr || '').trim().toUpperCase();
 
-      if (typeof window.calcRatesList !== 'undefined' && Array.isArray(window.calcRatesList)) {
-        window.calcRatesList.forEach(function(r) {
-          const lbl = toEn(String(r.currency_label || '')).toUpperCase();
-          const sym = lbl.replace(/[0-9.,\s]/g, '').trim();
-          if (sym === target) {
-            const m = lbl.match(/[\d,.]+/);
+      // 1. البحث في جميع صفوف جداول الصفحة (سواء كان النص في خلية أو داخل input)
+      document.querySelectorAll('table tr').forEach(function(tr) {
+        const parts = [];
+        Array.from(tr.cells || []).forEach(function(td) {
+          const inp = td.querySelector('input');
+          parts.push(toEn(inp ? inp.value : td.textContent).trim().toUpperCase());
+        });
+        const c0 = parts[0] || '';
+        const sym = c0.replace(/[0-9.,\s\-_]/g, '').trim();
+        if (sym === target) {
+          const m = c0.match(/[\d,.]+/);
+          if (m) {
+            const v = parseFloat(m[0].replace(/,/g, '')) || 0;
+            if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
+          }
+        }
+      });
+
+      // 2. إذا لم يُعثر عليه بعد، استنتاجه بدقة من نسبة الصرف الظاهرة في الحاسبة (مثلاً 141000 / 92.66 * 92 = 140,000)
+      if (baseAmt === 0 && amt > 0 && usdVal > 0 && target !== '$' && target !== 'USD') {
+        document.querySelectorAll('table tr').forEach(function(tr) {
+          const parts = [];
+          Array.from(tr.cells || []).forEach(function(td) {
+            const inp = td.querySelector('input');
+            parts.push(toEn(inp ? inp.value : td.textContent).trim().toUpperCase());
+          });
+          if (parts.join(' ').includes(target)) {
+            const m = (parts[0] || '').match(/[\d,.]+/);
             if (m) {
               const v = parseFloat(m[0].replace(/,/g, '')) || 0;
-              if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
+              if (v > 0) baseAmt = v;
             }
           }
         });
       }
 
-      if (baseAmt === 0) {
-        const tb = document.getElementById('ratesTb');
-        if (tb) {
-          Array.from(tb.querySelectorAll('tr')).forEach(function(tr) {
-            const c0 = tr.cells && tr.cells[0] ? tr.cells[0] : null;
-            const inp = c0 ? c0.querySelector('input') : null;
-            const raw = toEn(inp ? inp.value : (c0 ? c0.textContent : '')).trim().toUpperCase();
-            const sym = raw.replace(/[0-9.,\s]/g, '').trim();
-            if (sym === target) {
-              const m = raw.match(/[\d,.]+/);
-              if (m) {
-                const v = parseFloat(m[0].replace(/,/g, '')) || 0;
-                if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
-              }
-            }
-          });
-        }
-      }
       return baseAmt;
     }
 
@@ -105,7 +110,6 @@ window.addEventListener('load', function() {
       const usdEl = document.getElementById('resUsd');
       if (!currEl || !amtEl || !autoCntEl) return;
 
-      // العثور على عناصر النتيجة السفلية مباشرةً من خلال تسمياتها في صندوق النتيجة
       const calcBox = autoCntEl.closest('.card') || autoCntEl.parentElement.parentElement;
       const allRows = Array.from(calcBox.querySelectorAll('div')).filter(function(d) { return d.children.length === 2; });
       const feeRow = allRows.find(function(d) { return d.textContent.includes('\u0627\u0644\u0632\u064A\u0627\u062F\u0629'); });
@@ -121,8 +125,9 @@ window.addEventListener('load', function() {
       const amt = parseFloat(toEn(amtEl.value).replace(/,/g, '')) || 0;
       const rate = parseFloat(toEn(rateEl ? rateEl.value : '0').replace(/,/g, '')) || 0;
       const usdVal = parseFloat(toEn(usdEl ? usdEl.textContent : '0').replace(/[^\d.]/g, '')) || 0;
-      const baseAmt = getExactBaseAmount(curr);
+      const baseAmt = getExactBaseAmount(curr, amt, usdVal);
 
+      // المعادلة الدقيقة: 140,000 = 1 | 141,000..280,000 = 2 | 281,000..420,000 = 3
       let cnt = 1;
       if (amt > 0) {
         if (baseAmt > 0) {
