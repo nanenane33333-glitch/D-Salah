@@ -326,6 +326,7 @@ window.addEventListener('load', function() {
       const baseAmt = parseFloat(cache[curr] || '0') || 0;
       if (baseAmt > 0) return amt > baseAmt;
       if (curr === '$' || curr === 'USD') return amt > 110;
+      if (curr === 'EUR' || curr === '\u20AC' || curr === 'GBP' || curr === '\u00A3' || curr === 'CHF') return amt > 105;
       return false;
     }
 
@@ -357,7 +358,7 @@ window.addEventListener('load', function() {
       const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
       if (!sRow || !dRow || !subRow || !totRow) return;
 
-      if (sRow.dataset.dsDone === '1') return;
+      if (sRow.dataset.dsDone === '1' && !dRow.textContent.includes('\u00D70)')) return;
       busy = true;
       try {
         const p = document.getElementById('pPeriod')?.value || 'day';
