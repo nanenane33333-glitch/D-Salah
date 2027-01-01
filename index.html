@@ -417,7 +417,7 @@ window.addEventListener('load', function() {
       return window._dsSupaCfg;
     }
 
-    // 1. جلب أحدث قيم الفوائد من جدول settings الأصلي (id = 1) لجميع الأجهزة والعملاء
+    // 1. جلب أحدث قيم الفوائد من جدول settings (id = 1) لجميع الأجهزة وحسابات العملاء
     async function pullCloudFees() {
       try {
         const cfg = getSupaConfig();
@@ -428,17 +428,16 @@ window.addEventListener('load', function() {
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data[0]) {
-          const rawVal = Number(data[0].invoice_fee_sdg) || 0;
-          let p1 = 0, p2 = 0, p3 = 0;
+          const row = data[0];
+          const p1 = Number(row.invoice_fee_sdg) || 0;
+          // قراءة p2 و p3 من العمود المخصص أو من حقل النص المرافق في settings
+          let p2 = Number(row.invoice_fee_2_sdg || row.second_fee || 0) || 0;
+          let p3 = Number(row.invoice_fee_3_sdg || row.third_fee || 0) || 0;
 
-          if (rawVal >= 1000000000000) {
-            // فك القيم الثلاث المشفرة رقمياً: p1 * 10^10 + p2 * 10^5 + (p3 / 10)
-            p1 = Math.floor(rawVal / 10000000000);
-            const rem = rawVal % 10000000000;
-            p2 = Math.floor(rem / 100000) * 10;
-            p3 = Math.round((rem % 100000) * 10);
-          } else if (rawVal > 0) {
-            p1 = rawVal;
+          if ((!p2 || !p3) && typeof row.notes === 'string' && row.notes.includes('FEES:')) {
+            const pts = row.notes.split('FEES:')[1].split('|');
+            p2 = parseFloat(pts[0]) || p2;
+            p3 = parseFloat(pts[1]) || p3;
           }
 
           if (p1 >= 1000) {
@@ -462,7 +461,7 @@ window.addEventListener('load', function() {
       } catch (e) {}
     }
 
-    // 2. حفظ القيم الثلاث في جدول settings (id = 1) مع إشعار تأكيد فوري
+    // 2. حفظ القيم الثلاث في جدول settings (id = 1) مع التحقق الفعلي من الحفظ
     async function pushCloudFees() {
       try {
         const cfg = getSupaConfig();
@@ -471,8 +470,22 @@ window.addEventListener('load', function() {
         const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '90000') || 90000);
         const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000);
 
-        // دمج القيم الثلاث في رقم واحد في عمود invoice_fee_sdg داخل جدول settings (id=1)
-        const packedVal = (p1 * 10000000000) + (Math.round(p2 / 10) * 100000) + Math.round(p3 / 10);
+        // جلب الصف id=1 أولاً لمعرفة أسماء الأعمدة المتاحة وتحديثها بدون أي خطأ
+        const getRes = await fetch(cfg.url + '/rest/v1/settings?id=eq.1&select=*', {
+          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
+        });
+        if (!getRes.ok) return;
+        const rows = await getRes.json();
+        if (!Array.isArray(rows) || !rows[0]) return;
+
+        const row = rows[0];
+        const patchObj = { invoice_fee_sdg: p1 };
+        if ('invoice_fee_2_sdg' in row) patchObj.invoice_fee_2_sdg = p2;
+        if ('invoice_fee_3_sdg' in row) patchObj.invoice_fee_3_sdg = p3;
+        if ('notes' in row) {
+          const cleanNote = String(row.notes || '').split('FEES:')[0].trim();
+          patchObj.notes = (cleanNote ? cleanNote + ' ' : '') + 'FEES:' + p2 + '|' + p3;
+        }
 
         const updRes = await fetch(cfg.url + '/rest/v1/settings?id=eq.1', {
           method: 'PATCH',
@@ -480,9 +493,9 @@ window.addEventListener('load', function() {
             'apikey': cfg.key,
             'Authorization': 'Bearer ' + cfg.key,
             'Content-Type': 'application/json',
-            'Prefer': 'return=minimal'
+            'Prefer': 'return=representation'
           },
-          body: JSON.stringify({ invoice_fee_sdg: packedVal })
+          body: JSON.stringify(patchObj)
         });
 
         if (updRes.ok && typeof showToast === 'function') {
