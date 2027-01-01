@@ -454,7 +454,7 @@ window.addEventListener('load', function() {
           const curr = inps[0].value;
           const amt = inps[1].value;
           if (window.isDualInvoiceByCurrency(curr, amt, 1)) {
-            const titleEl = Array.from(card.querySelectorAll('div,span,b')).find(el => el.children.length === 0 && /\(P\)\s*$/.test(el.textContent.trim()));
+            const titleEl = Array.from(card.querySelectorAll('*')).find(el => el.children.length === 0 && /\(P\)\s*$/.test(el.textContent.trim()));
             if (titleEl) titleEl.textContent = titleEl.textContent.trim().replace(/\(P\)$/, '(P2)');
           }
         }
@@ -506,11 +506,21 @@ window.addEventListener('load', function() {
 
           const res = await q;
           const list = (res && res.data) ? res.data : [];
-          let dualCount = 0;
+          let liveDualCount = 0;
+          let archDualCount = 0;
+          const liveDatesWithInvs = new Set();
           list.forEach(function(r) {
-            if (r.record_type === 'prof_dual_archive') dualCount += (Number(r.amount) || 0);
-            else if (r.record_type === 'invoice' && window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) dualCount += 1;
+            if (r.record_type === 'invoice') {
+              liveDatesWithInvs.add(r.record_date);
+              if (window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) liveDualCount += 1;
+            }
           });
+          list.forEach(function(r) {
+            if (r.record_type === 'prof_dual_archive' && !liveDatesWithInvs.has(r.record_date)) {
+              archDualCount += (Number(r.amount) || 0);
+            }
+          });
+          let dualCount = liveDualCount + archDualCount;
 
           const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
           const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
