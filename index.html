@@ -346,7 +346,22 @@ window.addEventListener('load', function() {
               const curr = String(r.currency || '').trim().toUpperCase();
               const invCnt = Number(r.invoice_count) || 1;
               let usd = (curr === '$' || curr === 'USD') ? amt : 0;
-              if (usd === 0 && typeof window.lookupTableUsd === 'function') usd = window.lookupTableUsd(curr, amt);
+              if (usd === 0 && curr) {
+                document.querySelectorAll('table tr').forEach(function(tr) {
+                  const cells = Array.from(tr.cells || []);
+                  const txt = toEn(tr.textContent || '').toUpperCase();
+                  if (txt.includes(curr)) {
+                    const c0 = cells[0] ? toEn(cells[0].querySelector('input')?.value || cells[0].textContent) : '';
+                    const c1 = cells[1] ? toEn(cells[1].querySelector('input')?.value || cells[1].textContent) : '';
+                    const m0 = c0.match(/[\d,.]+/);
+                    const m1 = c1.match(/[\d,.]+/);
+                    const baseA = m0 ? parseFloat(m0[0].replace(/,/g, '')) : 0;
+                    const baseU = m1 ? parseFloat(m1[0].replace(/,/g, '')) : 0;
+                    if (baseA > 0 && baseU > 0) usd = (amt / baseA) * baseU;
+                  }
+                });
+                if (usd === 0 && (curr === 'EUR' || curr === '\u20AC' || curr === 'GBP' || curr === '\u00A3' || curr === 'CHF')) usd = amt * 1.05;
+              }
               if (invCnt >= 2 || (usd >= 111 && curr !== 'NOK')) dualCount += 1;
             }
           });
