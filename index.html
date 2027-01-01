@@ -300,7 +300,7 @@
                   const baseA = getBaseCurrencyAmount(curr);
                   if (baseA > 0) usd = (amt / baseA) * 100;
                 }
-                lockedSdgSum += usd * (savedRate > 0 ? savedRate : fallbackRate);
+                const roundedUsd = Math.round(usd * 100) / 100; lockedSdgSum += roundedUsd * (savedRate > 0 ? savedRate : fallbackRate);
               } else if (r.record_type === 'verification') {
                 const rDate = r.record_date || getTodayISO();
                 const k = rDate + '|' + String(r.currency || '').trim().toUpperCase() + '|' + parseFloat(r.amount || 0);
@@ -310,7 +310,7 @@
                 const amt = parseFloat(r.amount) || 0;
                 const curr = String(r.currency || '').trim().toUpperCase();
                 const usd = (curr === '$' || curr === 'USD') ? amt : 0;
-                lockedSdgSum += usd * (savedRate > 0 ? savedRate : fallbackRate);
+                const roundedUsd = Math.round(usd * 100) / 100; lockedSdgSum += roundedUsd * (savedRate > 0 ? savedRate : fallbackRate);
               } else if (r.record_type === 'prof_arch_invoice' || r.record_type === 'rep_arch_invoice') {
                 archDates.add(r.record_date);
               }
@@ -345,9 +345,19 @@
 
             subRow.children[1].textContent = invTotalSdg.toLocaleString('en-US') + ' SDG';
 
-            if (sdgRow && hasLockedRates && lockedSdgSum > 0) {
+            if (sdgRow) {
               const sdgEl = Array.from(sdgRow.children).find(c => toEn(c.textContent).includes('SDG'));
-              if (sdgEl) sdgEl.textContent = Math.round(lockedSdgSum).toLocaleString('en-US') + ' SDG';
+              const usdRow = rows.find(d => d.textContent.includes('\u0645\u0646\u0635\u0631\u0641 \u0627\u0644\u062F\u0648\u0644\u0627\u0631'));
+              const usdValEl = usdRow ? Array.from(usdRow.children).find(c => toEn(c.textContent).includes('$')) : null;
+              const displayedUsd = usdValEl ? (parseFloat(toEn(usdValEl.textContent).replace(/[^\d.]/g, '')) || 0) : 0;
+
+              if (sdgEl) {
+                if (hasLockedRates && lockedSdgSum > 0) {
+                  sdgEl.textContent = Math.round(lockedSdgSum).toLocaleString('en-US') + ' SDG';
+                } else if (displayedUsd > 0) {
+                  sdgEl.textContent = Math.round(displayedUsd * fallbackRate).toLocaleString('en-US') + ' SDG';
+                }
+              }
             }
 
             const getNum = (r) => r ? (parseFloat(toEn(r.children[1].textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
