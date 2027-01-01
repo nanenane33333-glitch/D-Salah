@@ -24,7 +24,7 @@ window.addEventListener('load', function() {
         if (v3 > 0) localStorage.setItem('dsalah_fee_3', String(v3));
       }
       return {
-        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '110000') || 110000,
+        p1: parseFloat(localStorage.getItem('dsalah_fee_1') || '120000') || 120000,
         p2: parseFloat(localStorage.getItem('dsalah_fee_2') || '50000') || 50000,
         p3: parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000,
         inp2: inp2,
@@ -32,46 +32,26 @@ window.addEventListener('load', function() {
       };
     }
 
-    // استخراج القيمة الأساسية للعملة من جدول الأسعار أو من القائمة المنسدلة أو حسابها عكسياً من (المبلغ / الدولار * دولار الجدول)
-    function getExactBaseAmount(curr, amt, usdVal) {
+    // البحث في جميع خلايا صفوف جدول الأسعار عن الخلية التي تحمل رمز العملة (مثل "140,000 ARS") واستخراج رقمها
+    function getExactBaseAmount(curr) {
       let baseAmt = 0;
       const target = String(curr || '').trim().toUpperCase();
+      if (!target) return 0;
 
-      // 1. البحث في جميع صفوف جداول الصفحة (سواء كان النص في خلية أو داخل input)
       document.querySelectorAll('table tr').forEach(function(tr) {
-        const parts = [];
         Array.from(tr.cells || []).forEach(function(td) {
           const inp = td.querySelector('input');
-          parts.push(toEn(inp ? inp.value : td.textContent).trim().toUpperCase());
-        });
-        const c0 = parts[0] || '';
-        const sym = c0.replace(/[0-9.,\s\-_]/g, '').trim();
-        if (sym === target) {
-          const m = c0.match(/[\d,.]+/);
-          if (m) {
-            const v = parseFloat(m[0].replace(/,/g, '')) || 0;
-            if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
-          }
-        }
-      });
-
-      // 2. إذا لم يُعثر عليه بعد، استنتاجه بدقة من نسبة الصرف الظاهرة في الحاسبة (مثلاً 141000 / 92.66 * 92 = 140,000)
-      if (baseAmt === 0 && amt > 0 && usdVal > 0 && target !== '$' && target !== 'USD') {
-        document.querySelectorAll('table tr').forEach(function(tr) {
-          const parts = [];
-          Array.from(tr.cells || []).forEach(function(td) {
-            const inp = td.querySelector('input');
-            parts.push(toEn(inp ? inp.value : td.textContent).trim().toUpperCase());
-          });
-          if (parts.join(' ').includes(target)) {
-            const m = (parts[0] || '').match(/[\d,.]+/);
+          const cellTxt = toEn(inp ? inp.value : td.textContent).trim().toUpperCase();
+          const sym = cellTxt.replace(/[0-9.,\s\-_]/g, '').trim();
+          if (sym === target) {
+            const m = cellTxt.match(/[\d,.]+/);
             if (m) {
               const v = parseFloat(m[0].replace(/,/g, '')) || 0;
-              if (v > 0) baseAmt = v;
+              if (v > 0 && (baseAmt === 0 || v < baseAmt)) baseAmt = v;
             }
           }
         });
-      }
+      });
 
       return baseAmt;
     }
@@ -125,9 +105,9 @@ window.addEventListener('load', function() {
       const amt = parseFloat(toEn(amtEl.value).replace(/,/g, '')) || 0;
       const rate = parseFloat(toEn(rateEl ? rateEl.value : '0').replace(/,/g, '')) || 0;
       const usdVal = parseFloat(toEn(usdEl ? usdEl.textContent : '0').replace(/[^\d.]/g, '')) || 0;
-      const baseAmt = getExactBaseAmount(curr, amt, usdVal);
+      const baseAmt = getExactBaseAmount(curr);
 
-      // المعادلة الدقيقة: 140,000 = 1 | 141,000..280,000 = 2 | 281,000..420,000 = 3
+      // المعادلة الدقيقة: 140,000 = 1 | 140,001..280,000 = 2 | 280,001..420,000 = 3
       let cnt = 1;
       if (amt > 0) {
         if (baseAmt > 0) {
