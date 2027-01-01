@@ -552,10 +552,10 @@ window.addEventListener('load', function() {
   setTimeout(function() {
     const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
 
-    let lastProfitSig = '';
+    let isSyncingProf = false;
     async function syncProfitReportInstant() {
       const profOut = document.getElementById('profOut');
-      if (!profOut || !profOut.innerHTML.trim() || profOut.dataset.busy === '1') return;
+      if (!profOut || !profOut.innerHTML.trim() || isSyncingProf) return;
 
       const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
       const sRow = rows.find(d => d.textContent.includes('\u0627\u0644\u0645\u0641\u0631\u062F\u0629'));
@@ -566,18 +566,17 @@ window.addEventListener('load', function() {
       const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
       if (!sRow || !dRow || !subRow || !totRow) return;
 
-      const p = document.getElementById('pPeriod')?.value || 'day';
-      const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
-      const dt2 = document.getElementById('pDateTo')?.value || dt;
-      const br = document.getElementById('pBr')?.value || 'all';
-      const uid = document.getElementById('pUsr')?.value || 'all';
-      const sig = [p, dt, dt2, br, uid, toEn(subRow.children[0].textContent)].join('|');
+      // إذا كان هذا العنصر الحالي قد تم تحديثه بالفعل، لا نعيد الكتابة
+      if (sRow.dataset.synced === '1') return;
 
-      // إذا لم يكتمل فرز المزدوجات لهذا التقرير بعد (أو تغيّر الفلتر)، نفّذه فوراً
-      if (sig === lastProfitSig && sRow.dataset.synced === '1') return;
-
-      profOut.dataset.busy = '1';
+      isSyncingProf = true;
       try {
+        const p = document.getElementById('pPeriod')?.value || 'day';
+        const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
+        const dt2 = document.getElementById('pDateTo')?.value || dt;
+        const br = document.getElementById('pBr')?.value || 'all';
+        const uid = document.getElementById('pUsr')?.value || 'all';
+
         let sDt = dt, eDt = dt;
         if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
         else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
@@ -585,7 +584,7 @@ window.addEventListener('load', function() {
 
         let dualCount = 0;
         if (typeof db !== 'undefined') {
-          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
+          let q = db.from('records').select('*').in('record_type', ['invoice', 'prof_arch_invoice', 'rep_arch_invoice', 'prof_dual_archive']).gte('record_date', sDt).lte('record_date', eDt);
           if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
           else if (br !== 'all') q = q.eq('branch_name', br);
           if (uid !== 'all') q = q.eq('user_id', uid);
@@ -594,6 +593,7 @@ window.addEventListener('load', function() {
           const list = (res && res.data) ? res.data : [];
           let liveDual = 0, archDual = 0;
           const liveDates = new Set();
+          const archInvoiceDates = new Set();
 
           list.forEach(function(r) {
             if (r.record_type === 'invoice') {
@@ -601,10 +601,14 @@ window.addEventListener('load', function() {
               if (typeof window.isDualInvoiceByCurrency === 'function' && window.isDualInvoiceByCurrency(r.currency, r.amount, r.invoice_count)) {
                 liveDual += 1;
               }
+            } else if (r.record_type === 'prof_arch_invoice' || r.record_type === 'rep_arch_invoice') {
+              archInvoiceDates.add(r.record_date);
             }
           });
+
+          // احتساب الأرشيف المزدوج فقط في الأيام التي تحتوي فعلياً على فواتير مؤرشفة وليست حية
           list.forEach(function(r) {
-            if (r.record_type === 'prof_dual_archive' && !liveDates.has(r.record_date)) {
+            if (r.record_type === 'prof_dual_archive' && !liveDates.has(r.record_date) && archInvoiceDates.has(r.record_date)) {
               archDual += (Number(r.amount) || 0);
             }
           });
@@ -637,9 +641,8 @@ window.addEventListener('load', function() {
         totRow.children[1].textContent = grandTotal.toLocaleString('en-US') + ' SDG';
 
         sRow.dataset.synced = '1';
-        lastProfitSig = sig;
       } catch (e) {} finally {
-        profOut.dataset.busy = '0';
+        isSyncingProf = false;
       }
     }
 
