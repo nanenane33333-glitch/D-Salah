@@ -372,4 +372,106 @@
   });
 })();
 </script>
+<script>
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
+
+    function getSupaConfig() {
+      let url = '', key = '';
+      for (let i = 0; i < localStorage.length; i++) {
+        const k = localStorage.key(i);
+        const v = localStorage.getItem(k) || '';
+        if (v.includes('supabase.co') && v.startsWith('http')) url = v.replace(/\/+$/, '');
+        if (v.startsWith('eyJ') && v.length > 80) key = v;
+      }
+      if (!url) {
+        const mUrl = document.documentElement.innerHTML.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
+        if (mUrl) url = mUrl[0];
+      }
+      if (!key) {
+        const mKey = document.documentElement.innerHTML.match(/eyJ[A-Za-z0-9_-]{80,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
+        if (mKey) key = mKey[0];
+      }
+      return { url, key };
+    }
+
+    // 1. جلب أحدث قيم الفوائد من السحابة عند فتح الصفحة على أي جهاز (الجوال أو اللابتوب)
+    async function pullCloudFees() {
+      try {
+        const cfg = getSupaConfig();
+        if (!cfg.url || !cfg.key) return;
+        const res = await fetch(cfg.url + '/rest/v1/records?record_type=eq.cloud_owner_fees&order=id.desc&limit=1', {
+          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
+        });
+        const data = await res.json();
+        if (Array.isArray(data) && data[0]) {
+          const row = data[0];
+          const p1 = parseFloat(row.currency) || 0;
+          const p2 = parseFloat(row.amount) || 0;
+          const p3 = parseFloat(row.invoice_count) || 0;
+          if (p1 > 0) localStorage.setItem('dsalah_fee_1', String(p1));
+          if (p2 > 0) localStorage.setItem('dsalah_fee_2', String(p2));
+          if (p3 > 0) localStorage.setItem('dsalah_fee_3', String(p3));
+
+          const f1El = document.getElementById('ownInvFee');
+          if (f1El && p1 > 0) f1El.value = p1;
+
+          const btns = Array.from(document.querySelectorAll('button'));
+          const b2 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0646\u064A\u0629'));
+          const b3 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0644\u062B\u0629'));
+          const inp2 = b2 ? b2.parentElement.querySelector('input') : null;
+          const inp3 = b3 ? b3.parentElement.querySelector('input') : null;
+          if (inp2 && p2 > 0) inp2.value = p2;
+          if (inp3 && p3 > 0) inp3.value = p3;
+        }
+      } catch (e) {}
+    }
+
+    // 2. رفع القيم الجديدة إلى السحابة فور الضغط على أي زر حفظ في لوحة مالك النظام
+    async function pushCloudFees() {
+      try {
+        const cfg = getSupaConfig();
+        if (!cfg.url || !cfg.key) return;
+        const p1 = parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000;
+        const p2 = parseFloat(localStorage.getItem('dsalah_fee_2') || '80000') || 80000;
+        const p3 = parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000;
+
+        await fetch(cfg.url + '/rest/v1/records?record_type=eq.cloud_owner_fees', {
+          method: 'DELETE',
+          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
+        });
+        await fetch(cfg.url + '/rest/v1/records', {
+          method: 'POST',
+          headers: {
+            'apikey': cfg.key,
+            'Authorization': 'Bearer ' + cfg.key,
+            'Content-Type': 'application/json',
+            'Prefer': 'return=minimal'
+          },
+          body: JSON.stringify([{
+            record_type: 'cloud_owner_fees',
+            record_date: '2026-01-01',
+            currency: String(p1),
+            amount: p2,
+            invoice_count: p3
+          }])
+        });
+      } catch (e) {}
+    }
+
+    pullCloudFees();
+    setTimeout(pullCloudFees, 2500);
+
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (!btn) return;
+      const txt = (btn.innerText || '').trim();
+      if (txt.includes('\u062D\u0641\u0638 \u0627\u0644\u0641\u0627\u0626\u062F\u0629') || txt.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629')) {
+        setTimeout(pushCloudFees, 250);
+      }
+    }, true);
+  }, 1100);
+});
+</script>
 </body></html>
