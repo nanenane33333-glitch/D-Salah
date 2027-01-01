@@ -192,4 +192,104 @@ window.addEventListener('load', function() {
   }, 1000);
 });
 </script>
+<script>
+window.addEventListener('load', function() {
+  setTimeout(function() {
+    const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
+
+    function getCurrentSdgRate() {
+      const rInp = document.getElementById('calcSdgRate');
+      const v = rInp ? parseFloat(toEn(rInp.value).replace(/[^\d.]/g, '')) : 0;
+      return v > 0 ? v : (parseFloat(localStorage.getItem('sl_sdg_rate') || '13300') || 13300);
+    }
+
+    // 1. تثبيت سعر الصرف لحظة إدخال أي سجل جديد في قاعدة البيانات (db.from('records').insert)
+    function hookDbInsertRate() {
+      if (typeof db === 'undefined' || !db.from || db._dsRateHooked) return;
+      db._dsRateHooked = true;
+      const origFrom = db.from.bind(db);
+      db.from = function(table) {
+        const q = origFrom(table);
+        if (table === 'records' && q && q.insert) {
+          const origInsert = q.insert.bind(q);
+          q.insert = function(rows) {
+            const curRate = getCurrentSdgRate();
+            const arr = Array.isArray(rows) ? rows : [rows];
+            arr.forEach(function(r) {
+              if (r && (r.record_type === 'invoice' || r.record_type === 'verification')) {
+                if (!r.sdg_rate) r.sdg_rate = curRate;
+                try {
+                  const map = JSON.parse(localStorage.getItem('dsalah_rec_rates_map') || '{}');
+                  const key = (r.record_date || '') + '|' + (r.currency || '') + '|' + (r.amount || '') + '|' + Date.now();
+                  map[key] = curRate;
+                  localStorage.setItem('dsalah_rec_rates_map', JSON.stringify(map));
+                } catch (e) {}
+              }
+            });
+            return origInsert(Array.isArray(rows) ? arr : arr[0]);
+          };
+        }
+        return q;
+      };
+    }
+    setInterval(hookDbInsertRate, 600);
+
+    // 2. احتساب قيمة الجنيه المحولة في تقرير الأرباح بناءً على السعر المثبت لكل سجل
+    document.addEventListener('click', function(e) {
+      const btn = e.target.closest('button');
+      if (!btn || !btn.innerText || !btn.innerText.includes('\u0627\u0633\u062A\u062E\u0631\u0627\u062C \u0627\u0644\u062A\u0642\u0631\u064A\u0631')) return;
+
+      setTimeout(async function() {
+        try {
+          const profOut = document.getElementById('profOut');
+          if (!profOut || !profOut.innerHTML.trim() || typeof db === 'undefined') return;
+
+          const p = document.getElementById('pPeriod')?.value || 'day';
+          const dt = document.getElementById('pDate')?.value || new Date().toISOString().split('T')[0];
+          let sDt = dt, eDt = dt;
+          if (p === 'week') { const d = new Date(dt); d.setDate(d.getDate() - 6); sDt = d.toISOString().split('T')[0]; }
+          else if (p === 'month') { sDt = dt.slice(0, 7) + '-01'; const pts = dt.split('-'); eDt = dt.slice(0, 7) + '-' + String(new Date(parseInt(pts[0]), parseInt(pts[1]), 0).getDate()).padStart(2, '0'); }
+          else if (p === 'custom') { eDt = document.getElementById('pDateTo')?.value || dt; }
+
+          const br = document.getElementById('pBr')?.value || 'all';
+          const uid = document.getElementById('pUsr')?.value || 'all';
+
+          let q = db.from('records').select('*').in('record_type', ['invoice', 'verification']).gte('record_date', sDt).lte('record_date', eDt);
+          if (typeof cu !== 'undefined' && cu?.role === 'branch_manager') q = q.eq('branch_name', cu.branch_name);
+          else if (br !== 'all') q = q.eq('branch_name', br);
+          if (uid !== 'all') q = q.eq('user_id', uid);
+
+          const res = await q;
+          const recs = (res && res.data) ? res.data : [];
+          const hasLockedRates = recs.some(r => Number(r.sdg_rate) > 0);
+          if (!hasLockedRates) return;
+
+          const fallbackRate = getCurrentSdgRate();
+          let totalLockedSdg = 0;
+
+          recs.forEach(function(r) {
+            const amt = parseFloat(r.amount) || 0;
+            const curr = String(r.currency || '').trim().toUpperCase();
+            let usd = (curr === '$' || curr === 'USD') ? amt : 0;
+            if (usd === 0 && typeof window.lookupTableUsd === 'function') {
+              usd = window.lookupTableUsd(curr, amt);
+            }
+            const rRate = Number(r.sdg_rate) > 0 ? Number(r.sdg_rate) : fallbackRate;
+            totalLockedSdg += (usd * rRate);
+          });
+
+          if (totalLockedSdg > 0) {
+            const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
+            const sdgRow = rows.find(d => d.textContent.includes('\u0642\u064A\u0645\u0629 \u0627\u0644\u062C\u0646\u064A\u0647 \u0627\u0644\u0645\u062D\u0648\u0644\u0629'));
+            if (sdgRow) {
+              const valEl = Array.from(sdgRow.children).find(c => toEn(c.textContent).includes('SDG'));
+              if (valEl) valEl.textContent = Math.round(totalLockedSdg).toLocaleString('en-US') + ' SDG';
+            }
+          }
+        } catch (err) {}
+      }, 550);
+    }, true);
+  }, 1200);
+});
+</script>
 </body></html>
