@@ -377,23 +377,24 @@ window.addEventListener('load', function() {
   setTimeout(function() {
     const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
 
+    window._dsSupaCfg = window._dsSupaCfg || { url: '', key: '' };
+    const _origF2 = window.fetch;
+    window.fetch = function(inp, init) {
+      try {
+        const u = typeof inp === 'string' ? inp : (inp && inp.url ? inp.url : '');
+        if (u.includes('.supabase.co/rest/v1/')) {
+          window._dsSupaCfg.url = u.split('/rest/v1/')[0];
+          const h = (init && init.headers) || (inp && inp.headers);
+          if (h) {
+            const k = typeof h.get === 'function' ? h.get('apikey') : (h['apikey'] || h['Apikey']);
+            if (k) window._dsSupaCfg.key = k;
+          }
+        }
+      } catch (e) {}
+      return _origF2.apply(this, arguments);
+    };
     function getSupaConfig() {
-      let url = '', key = '';
-      for (let i = 0; i < localStorage.length; i++) {
-        const k = localStorage.key(i);
-        const v = localStorage.getItem(k) || '';
-        if (v.includes('supabase.co') && v.startsWith('http')) url = v.replace(/\/+$/, '');
-        if (v.startsWith('eyJ') && v.length > 80) key = v;
-      }
-      if (!url) {
-        const mUrl = document.documentElement.innerHTML.match(/https:\/\/[a-z0-9-]+\.supabase\.co/i);
-        if (mUrl) url = mUrl[0];
-      }
-      if (!key) {
-        const mKey = document.documentElement.innerHTML.match(/eyJ[A-Za-z0-9_-]{80,}\.[A-Za-z0-9_-]+\.[A-Za-z0-9_-]+/);
-        if (mKey) key = mKey[0];
-      }
-      return { url, key };
+      return window._dsSupaCfg;
     }
 
     // 1. جلب أحدث قيم الفوائد من السحابة عند فتح الصفحة على أي جهاز (الجوال أو اللابتوب)
