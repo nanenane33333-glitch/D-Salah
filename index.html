@@ -414,7 +414,13 @@ window.addEventListener('load', function() {
       return _origF2.apply(this, arguments);
     };
     function getSupaConfig() {
-      return window._dsSupaCfg;
+      if (typeof db !== 'undefined' && db && db.supabaseUrl && db.supabaseKey) {
+        return { url: db.supabaseUrl, key: db.supabaseKey };
+      }
+      if (window.db && window.db.supabaseUrl && window.db.supabaseKey) {
+        return { url: window.db.supabaseUrl, key: window.db.supabaseKey };
+      }
+      return window._dsSupaCfg || { url: '', key: '' };
     }
 
     // 1. جلب أحدث قيم الفوائد من جدول settings (id = 1) لجميع الأجهزة وحسابات العملاء
