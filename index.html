@@ -414,29 +414,23 @@ window.addEventListener('load', function() {
       return _origF2.apply(this, arguments);
     };
     function getSupaConfig() {
-      if (typeof db !== 'undefined' && db && db.supabaseUrl && db.supabaseKey) {
-        return { url: db.supabaseUrl, key: db.supabaseKey };
-      }
-      if (window.db && window.db.supabaseUrl && window.db.supabaseKey) {
-        return { url: window.db.supabaseUrl, key: window.db.supabaseKey };
-      }
-      return window._dsSupaCfg || { url: '', key: '' };
+      return { url: 'https://ovtgqgzulqrqnjvlusog.supabase.co', key: 'sb_publishable_c7xSKYZOS9B7BPiEoOouQg_sG272Wpv' };
     }
 
-    // 1. جلب أحدث قيم الفوائد من جدول settings (id = 1) لجميع الأجهزة وحسابات العملاء
+    // 1. جلب أحدث قيم الفوائد من جدول system_settings الحقيقي (id = 1) لجميع الأجهزة وحسابات العملاء
     async function pullCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const res = await fetch(cfg.url + '/rest/v1/settings?id=eq.1&select=*', {
-          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-        });
+        const headers = { 'apikey': cfg.key };
+        if (cfg.key.startsWith('eyJ')) headers['Authorization'] = 'Bearer ' + cfg.key;
+
+        const res = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1&select=*', { headers: headers });
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data[0]) {
           const row = data[0];
           const p1 = Number(row.invoice_fee_sdg) || 0;
-          // قراءة p2 و p3 من العمود المخصص أو من حقل النص المرافق في settings
           let p2 = Number(row.invoice_fee_2_sdg || row.second_fee || 0) || 0;
           let p3 = Number(row.invoice_fee_3_sdg || row.third_fee || 0) || 0;
 
@@ -467,19 +461,19 @@ window.addEventListener('load', function() {
       } catch (e) {}
     }
 
-    // 2. حفظ القيم الثلاث في جدول settings (id = 1) مع التحقق الفعلي من الحفظ
+    // 2. حفظ القيم الثلاث في جدول system_settings (id = 1) مع إظهار إشعار تأكيد فوري على الشاشة
     async function pushCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const p1 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000);
-        const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '90000') || 90000);
-        const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000);
+        const headers = { 'apikey': cfg.key };
+        if (cfg.key.startsWith('eyJ')) headers['Authorization'] = 'Bearer ' + cfg.key;
 
-        // جلب الصف id=1 أولاً لمعرفة أسماء الأعمدة المتاحة وتحديثها بدون أي خطأ
-        const getRes = await fetch(cfg.url + '/rest/v1/settings?id=eq.1&select=*', {
-          headers: { 'apikey': cfg.key, 'Authorization': 'Bearer ' + cfg.key }
-        });
+        const p1 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000);
+        const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '40000') || 40000);
+        const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '50000') || 50000);
+
+        const getRes = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1&select=*', { headers: headers });
         if (!getRes.ok) return;
         const rows = await getRes.json();
         if (!Array.isArray(rows) || !rows[0]) return;
@@ -493,19 +487,19 @@ window.addEventListener('load', function() {
           patchObj.notes = (cleanNote ? cleanNote + ' ' : '') + 'FEES:' + p2 + '|' + p3;
         }
 
-        const updRes = await fetch(cfg.url + '/rest/v1/settings?id=eq.1', {
+        const patchHeaders = Object.assign({}, headers, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' });
+        const updRes = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1', {
           method: 'PATCH',
-          headers: {
-            'apikey': cfg.key,
-            'Authorization': 'Bearer ' + cfg.key,
-            'Content-Type': 'application/json',
-            'Prefer': 'return=representation'
-          },
+          headers: patchHeaders,
           body: JSON.stringify(patchObj)
         });
 
-        if (updRes.ok && typeof showToast === 'function') {
-          showToast('\u2601\uFE0F \u062A\u0645\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0633\u062D\u0627\u0628\u064A\u0629 (' + p1 + ' / ' + p2 + ' / ' + p3 + ') \u0644\u0644\u062C\u0648\u0627\u0644 \u0648\u0627\u0644\u0639\u0645\u0644\u0627\u0621');
+        if (updRes.ok) {
+          const banner = document.createElement('div');
+          banner.style.cssText = 'position:fixed;top:18px;left:50%;transform:translateX(-50%);background:#065f46;color:#ecfdf5;border:1px solid #10b981;padding:12px 22px;border-radius:12px;z-index:999999;font-weight:bold;box-shadow:0 10px 25px rgba(0,0,0,0.4);';
+          banner.textContent = '\u2601\uFE0F \u062A\u0645\u062A \u0627\u0644\u0645\u0632\u0627\u0645\u0646\u0629 \u0627\u0644\u0633\u062D\u0627\u0628\u064A\u0629 (' + p1 + ' / ' + p2 + ' / ' + p3 + ') \u0644\u0644\u062C\u0648\u0627\u0644 \u0648\u0627\u0644\u0639\u0645\u0644\u0627\u0621';
+          document.body.appendChild(banner);
+          setTimeout(() => banner.remove(), 3500);
         }
       } catch (e) {}
     }
