@@ -134,7 +134,7 @@
           if (r && (r.record_type === 'invoice' || r.record_type === 'verification')) {
             const rDate = r.record_date || getTodayISO();
             saveFeesForDate(rDate);
-            if (!r.sdg_rate) r.sdg_rate = curRate;
+            // rate stored locally only
             if (r.record_type === 'invoice' && isDualInvoice(r.currency, r.amount, r.invoice_count)) {
               r.invoice_count = Math.max(2, Number(r.invoice_count) || 2);
             }
