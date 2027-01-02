@@ -517,4 +517,145 @@ window.addEventListener('load', function() {
   }, 1100);
 });
 </script>
+<script>
+(function() {
+  const toEn = (s) => String(s || '').replace(/[\u0660-\u0669]/g, d => d.charCodeAt(0) - 1632).replace(/[\u06F0-\u06F9]/g, d => d.charCodeAt(0) - 1776);
+
+  function getSupa() {
+    if (typeof getSupaConfig === 'function') return getSupaConfig();
+    return window._dsSupaCfg || { url: '', key: '' };
+  }
+
+  function isDualRec(r) {
+    if (!r) return false;
+    if ((Number(r.invoice_count) || 1) >= 2) return true;
+    const curr = String(r.currency || '').trim().toUpperCase();
+    const amt = parseFloat(toEn(String(r.amount || '0')).replace(/,/g, '')) || 0;
+    if (!curr || amt <= 0) return false;
+    let cache = {};
+    try { cache = JSON.parse(localStorage.getItem('dsalah_rates_base_map') || '{}'); } catch (e) {}
+    const baseA = parseFloat(cache[curr] || '0') || 0;
+    if (baseA > 0) return amt > baseA;
+    if (curr === '$' || curr === 'USD') return amt > 110;
+    if (curr === 'EUR' || curr === '\u20AC' || curr === 'GBP' || curr === '\u00A3' || curr === 'CHF') return amt > 105;
+    return false;
+  }
+
+  // اعتراض طلبات الحذف (DELETE) على /rest/v1/records لأرشفة الفواتير المزدوجة والخدمات تلقائياً قبل المسح
+  const _origFetchArch = window.fetch;
+  window.fetch = async function(input, init) {
+    const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+    const method = (init && init.method ? init.method : 'GET').toUpperCase();
+
+    if (url.includes('/rest/v1/records') && method === 'DELETE' && !url.includes('__FEES__') && !url.includes('cloud_owner_fees')) {
+      try {
+        const cfg = getSupa();
+        if (cfg && cfg.url && cfg.key) {
+          const headers = { 'apikey': cfg.key };
+          if (cfg.key.startsWith('eyJ')) headers['Authorization'] = 'Bearer ' + cfg.key;
+
+          // قراءة السجلات التي سيتم حذفها الآن بنفس شروط البحث في الرابط
+          const qPart = url.split('/rest/v1/records')[1] || '';
+          const preRes = await _origFetchArch.call(this, cfg.url + '/rest/v1/records' + qPart, { headers: headers });
+          if (preRes.ok) {
+            const toDelete = await preRes.json();
+            if (Array.isArray(toDelete) && toDelete.length > 0) {
+              const dualByGroup = {};
+              const srvArchives = [];
+
+              toDelete.forEach(function(r) {
+                if (r.record_type === 'invoice' && isDualRec(r)) {
+                  const gk = (r.record_date || '') + '|' + (r.branch_name || '') + '|' + (r.user_id || '');
+                  dualByGroup[gk] = (dualByGroup[gk] || 0) + 1;
+                } else if (r.record_type === 'service') {
+                  // حفظ سجل أرشيف للخدمة المحذوفة حتى تظل ظاهرة في التقارير والأرباح
+                  srvArchives.push({
+                    record_type: 'prof_arch_service',
+                    record_date: r.record_date,
+                    branch_name: r.branch_name,
+                    user_id: r.user_id,
+                    currency: r.currency || 'SDG',
+                    amount: Number(r.amount) || 0,
+                    invoice_count: Number(r.invoice_count) || 1
+                  });
+                }
+              });
+
+              const postRows = [];
+              Object.keys(dualByGroup).forEach(function(gk) {
+                const pts = gk.split('|');
+                const row = {
+                  record_type: 'prof_dual_archive',
+                  record_date: pts[0],
+                  branch_name: pts[1] || 'الإدارة العليا',
+                  currency: 'DUAL',
+                  amount: dualByGroup[gk],
+                  invoice_count: dualByGroup[gk]
+                };
+                if (pts[2]) row.user_id = pts[2];
+                postRows.push(row);
+              });
+              srvArchives.forEach(function(sr) {
+                if (!sr.user_id) delete sr.user_id;
+                postRows.push(sr);
+              });
+
+              if (postRows.length > 0) {
+                const postH = Object.assign({}, headers, { 'Content-Type': 'application/json', 'Prefer': 'return=minimal' });
+                await _origFetchArch.call(this, cfg.url + '/rest/v1/records', {
+                  method: 'POST',
+                  headers: postH,
+                  body: JSON.stringify(postRows)
+                });
+              }
+            }
+          }
+        }
+      } catch (e) {}
+    }
+
+    return _origFetchArch.apply(this, arguments);
+  };
+
+  // إضافة أرباح الخدمات المؤرشفة (prof_arch_service) تلقائياً إلى سطر "ربح الخدمات" وإجمالي الأرباح
+  window.addEventListener('load', function() {
+    setTimeout(function() {
+      setInterval(function() {
+        const profOut = document.getElementById('profOut');
+        if (!profOut || !profOut.innerHTML.trim()) return;
+        const rows = Array.from(profOut.querySelectorAll('div')).filter(d => d.children.length === 2);
+        const srvRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062E\u062F\u0645\u0627\u062A'));
+        const subRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0631\u0628\u062D \u0627\u0644\u0641\u0648\u0627\u062A\u064A\u0631'));
+        const verRow = rows.find(d => d.textContent.includes('\u0631\u0628\u062D \u0627\u0644\u062A\u0648\u062B\u064A\u0642\u0627\u062A'));
+        const totRow = rows.find(d => d.textContent.includes('\u0625\u062C\u0645\u0627\u0644\u064A \u0627\u0644\u0623\u0631\u0628\u0627\u062D'));
+        if (!srvRow || !subRow || !verRow || !totRow || srvRow.dataset.archSrvAdded === '1') return;
+
+        const recs = window._dsFetchedRecords || [];
+        let archSrvSum = 0;
+        recs.forEach(function(r) {
+          if (r.record_type === 'prof_arch_service') {
+            archSrvSum += (Number(r.amount) || 0);
+          }
+        });
+
+        if (archSrvSum > 0) {
+          const getNum = (r) => {
+            const el = Array.from(r.children).find(c => toEn(c.textContent).includes('SDG'));
+            return el ? (parseFloat(toEn(el.textContent).replace(/[^\d.-]/g, '')) || 0) : 0;
+          };
+          const curSrv = getNum(srvRow);
+          const newSrv = curSrv + archSrvSum;
+          const srvValEl = Array.from(srvRow.children).find(c => toEn(c.textContent).includes('SDG'));
+          if (srvValEl) srvValEl.textContent = newSrv.toLocaleString('en-US') + ' SDG';
+
+          const grandTot = getNum(subRow) + getNum(verRow) + newSrv;
+          const totValEl = Array.from(totRow.children).find(c => toEn(c.textContent).includes('SDG'));
+          if (totValEl) totValEl.textContent = grandTot.toLocaleString('en-US') + ' SDG';
+          srvRow.dataset.archSrvAdded = '1';
+        }
+      }, 450);
+    }, 1000);
+  });
+})();
+</script>
 </body></html>
