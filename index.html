@@ -417,7 +417,7 @@ window.addEventListener('load', function() {
       return { url: 'https://ovtgqgzulqrqnjvlusog.supabase.co', key: 'sb_publishable_c7xSKYZOS9B7BPiEoOouQg_sG272Wpv' };
     }
 
-    // 1. جلب أحدث قيم الفوائد من جدول system_settings الحقيقي (id = 1) لجميع الأجهزة وحسابات العملاء
+    // 1. جلب القيم الثلاث (p1, p2, p3) من عمود invoice_fee_sdg في system_settings (id = 1) لحظياً
     async function pullCloudFees() {
       try {
         const cfg = getSupaConfig();
@@ -425,25 +425,23 @@ window.addEventListener('load', function() {
         const headers = { 'apikey': cfg.key };
         if (cfg.key.startsWith('eyJ')) headers['Authorization'] = 'Bearer ' + cfg.key;
 
-        const res = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1&select=*', { headers: headers });
+        const res = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1&select=invoice_fee_sdg', { headers: headers });
         if (!res.ok) return;
         const data = await res.json();
         if (Array.isArray(data) && data[0]) {
-          const row = data[0];
-          const p1 = Number(row.invoice_fee_sdg) || 0;
-          let p2 = Number(row.invoice_fee_2_sdg || row.second_fee || 0) || 0;
-          let p3 = Number(row.invoice_fee_3_sdg || row.third_fee || 0) || 0;
+          const rawVal = Number(data[0].invoice_fee_sdg) || 0;
+          let p1 = 0, p2 = 0, p3 = 0;
 
-          if ((!p2 || !p3) && typeof row.notes === 'string' && row.notes.includes('FEES:')) {
-            const pts = row.notes.split('FEES:')[1].split('|');
-            p2 = parseFloat(pts[0]) || p2;
-            p3 = parseFloat(pts[1]) || p3;
+          if (rawVal >= 1000000000000) {
+            p1 = Math.floor(rawVal / 10000000000);
+            const rem = rawVal % 10000000000;
+            p2 = Math.floor(rem / 100000) * 10;
+            p3 = Math.round((rem % 100000) * 10);
+          } else if (rawVal > 0) {
+            p1 = rawVal;
           }
 
-          if (p1 >= 1000) {
-            localStorage.setItem('dsalah_fee_1', String(p1));
-            localStorage.setItem('sl_inv_fee', String(p1));
-          }
+          if (p1 >= 1000) { localStorage.setItem('dsalah_fee_1', String(p1)); localStorage.setItem('sl_inv_fee', String(p1)); }
           if (p2 >= 1000) localStorage.setItem('dsalah_fee_2', String(p2));
           if (p3 >= 1000) localStorage.setItem('dsalah_fee_3', String(p3));
 
@@ -461,37 +459,38 @@ window.addEventListener('load', function() {
       } catch (e) {}
     }
 
-    // 2. حفظ القيم الثلاث في جدول system_settings (id = 1) مع إظهار إشعار تأكيد فوري على الشاشة
+    // 2. قراءة الحقول الثلاثة مباشرةً من الشاشة وحفظها لحظياً في system_settings (id = 1)
     async function pushCloudFees() {
       try {
         const cfg = getSupaConfig();
         if (!cfg.url || !cfg.key) return;
-        const headers = { 'apikey': cfg.key };
+        const headers = { 'apikey': cfg.key, 'Content-Type': 'application/json', 'Prefer': 'return=minimal' };
         if (cfg.key.startsWith('eyJ')) headers['Authorization'] = 'Bearer ' + cfg.key;
 
+        const f1El = document.getElementById('ownInvFee');
+        const btns = Array.from(document.querySelectorAll('button'));
+        const b2 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0646\u064A\u0629'));
+        const b3 = btns.find(b => b.innerText && b.innerText.includes('\u062D\u0641\u0638 \u0641\u0627\u0626\u062F\u0629 \u0627\u0644\u062B\u0627\u0644\u062B\u0629'));
+        const inp2 = b2 ? b2.parentElement.querySelector('input') : null;
+        const inp3 = b3 ? b3.parentElement.querySelector('input') : null;
+
+        const v1 = f1El ? parseFloat(toEn(f1El.value).replace(/[^\d.]/g, '')) : 0;
+        const v2 = inp2 ? parseFloat(toEn(inp2.value).replace(/[^\d.]/g, '')) : 0;
+        const v3 = inp3 ? parseFloat(toEn(inp3.value).replace(/[^\d.]/g, '')) : 0;
+
+        if (v1 >= 1000) localStorage.setItem('dsalah_fee_1', String(v1));
+        if (v2 >= 1000) localStorage.setItem('dsalah_fee_2', String(v2));
+        if (v3 >= 1000) localStorage.setItem('dsalah_fee_3', String(v3));
+
         const p1 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_1') || '80000') || 80000);
-        const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '40000') || 40000);
-        const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '50000') || 50000);
+        const p2 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_2') || '70000') || 70000);
+        const p3 = Math.round(parseFloat(localStorage.getItem('dsalah_fee_3') || '80000') || 80000);
+        const packedVal = (p1 * 10000000000) + (Math.round(p2 / 10) * 100000) + Math.round(p3 / 10);
 
-        const getRes = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1&select=*', { headers: headers });
-        if (!getRes.ok) return;
-        const rows = await getRes.json();
-        if (!Array.isArray(rows) || !rows[0]) return;
-
-        const row = rows[0];
-        const patchObj = { invoice_fee_sdg: p1 };
-        if ('invoice_fee_2_sdg' in row) patchObj.invoice_fee_2_sdg = p2;
-        if ('invoice_fee_3_sdg' in row) patchObj.invoice_fee_3_sdg = p3;
-        if ('notes' in row) {
-          const cleanNote = String(row.notes || '').split('FEES:')[0].trim();
-          patchObj.notes = (cleanNote ? cleanNote + ' ' : '') + 'FEES:' + p2 + '|' + p3;
-        }
-
-        const patchHeaders = Object.assign({}, headers, { 'Content-Type': 'application/json', 'Prefer': 'return=representation' });
         const updRes = await fetch(cfg.url + '/rest/v1/system_settings?id=eq.1', {
           method: 'PATCH',
-          headers: patchHeaders,
-          body: JSON.stringify(patchObj)
+          headers: headers,
+          body: JSON.stringify({ invoice_fee_sdg: packedVal })
         });
 
         if (updRes.ok) {
